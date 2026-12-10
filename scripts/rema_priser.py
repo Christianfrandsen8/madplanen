@@ -252,7 +252,10 @@ def plan_changes(varer: list[Vare], latest: dict[str, tuple]) -> list[Vare]:
 
 def save(db: Db, varer: list[Vare]) -> dict:
     now = datetime.now(timezone.utc).isoformat()
-    kategorier = {r["id"] for r in db.select_all("indkoebskategori?select=id")}
+    try:
+        kategorier = {r["id"] for r in db.select_all("indkoebskategori?select=id")}
+    except DatabaseError:  # the recipe tables are not there yet
+        kategorier = set()
 
     rows = []
     for v in varer:
