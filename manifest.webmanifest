@@ -1,0 +1,16 @@
+{
+  "name": "Madplanen",
+  "short_name": "Madplanen",
+  "description": "Madplan for ugen ud fra et budget, med indkøbsliste efter butikkens afdelinger.",
+  "lang": "da",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ece3d6",
+  "theme_color": "#faf6ef",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

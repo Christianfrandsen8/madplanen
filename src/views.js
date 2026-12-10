@@ -1,0 +1,259 @@
+// HTML for each screen. Every tap target carries data-action (and data-* arguments) for main.js.
+import {
+  DAGE_KORT, dayLabel, weekLabel, recipeOf, recipeCost, shoppingList, formatAmount, formatPart,
+  isOnList, toBase, kr, fraction,
+} from './plan.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const ICON = {
+  left: '<path d="M15 6l-6 6 6 6"/>',
+  right: '<path d="M9 6l6 6-6 6"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  swap: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+  out: '<path d="M7 17L17 7M9 7h8v8"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const icon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+
+function stepper(action, value, label, args = '') {
+  return `<div class="stepper">
+    <button type="button" data-action="${action}" data-delta="-1" ${args} aria-label="Færre ${label}">−</button>
+    <span>${value}</span>
+    <button type="button" data-action="${action}" data-delta="1" ${args} aria-label="Flere ${label}">+</button>
+  </div>`;
+}
+
+function listChip(on, args) {
+  return `<button type="button" class="chip-toggle${on ? ' on' : ''}" data-action="toggle-list" ${args} aria-pressed="${on}">
+    ${icon(on ? 'check' : 'plus', 16)}Indkøbsliste</button>`;
+}
+
+export function budgetSummary(week, state, data) {
+  const list = shoppingList(week.dage, data);
+  const left = state.budget - list.total;
+  return { planned: list.total, left, pct: Math.min(100, state.budget ? (list.total / state.budget) * 100 : 0) };
+}
+
+export function ugeView(ctx) {
+  const { state, week, monday, data } = ctx;
+  const b = budgetSummary(week, state, data);
+  const anyEmpty = week.dage.some((d) => !d.opskrift);
+  const days = week.dage.map((day, i) => {
+    const r = recipeOf(day, data);
+    const a = `data-day="${i}"`;
+    if (!r) {
+      return `<article class="card day">
+        <div class="day-head"><span class="eyebrow">${dayLabel(monday, i)}</span></div>
+        <button type="button" class="day-title" data-action="open-day" ${a}>
+          <span class="serif">Ingen ret</span><small>Rester eller fri aften · tryk for at vælge</small></button>
+      </article>`;
+    }
+    const cost = recipeCost(r, day.personer, data);
+    return `<article class="card day${day.indkoeb ? '' : ' muted'}">
+      <div class="day-head"><span class="eyebrow">${dayLabel(monday, i)}</span><span class="num strong">${kr(cost)}</span></div>
+      <button type="button" class="day-title" data-action="open-day" ${a}>
+        <span class="serif">${esc(r.titel)}</span>
+        <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.join(', '))} · ${kr(cost / day.personer)}/pers.</small>
+      </button>
+      <div class="day-tools">
+        ${stepper('persons', `${day.personer} pers.`, 'personer', a)}
+        ${listChip(day.indkoeb, a)}
+        <span class="grow"></span>
+        <button type="button" class="round" data-action="open-day" ${a} aria-label="Byt ret">${icon('swap')}</button>
+      </div>
+    </article>`;
+  }).join('');
+  return `
+    <header class="screen-head">
+      <div><h1>Madplan</h1><p class="sub">${weekLabel(monday)}</p></div>
+      <div class="row">
+        <button type="button" class="round" data-action="week" data-delta="-1" aria-label="Forrige uge">${icon('left')}</button>
+        <button type="button" class="round" data-action="week" data-delta="1" aria-label="Næste uge">${icon('right')}</button>
+      </div>
+    </header>
+    <section class="card kpis">
+      <div class="kpi-row">
+        <div><span class="eyebrow">Budget</span><strong class="num">${kr(state.budget)}</strong></div>
+        <div><span class="eyebrow">Indkøb</span><strong class="num">${kr(b.planned)}</strong></div>
+        <div><span class="eyebrow">Tilbage</span><strong class="num ${b.left < 0 ? 'neg' : 'pos'}">${b.left < 0 ? '−' : ''}${kr(Math.abs(b.left))}</strong></div>
+      </div>
+      <div class="bar"><span class="${b.left < 0 ? 'over' : ''}" style="width:${b.pct}%"></span></div>
+    </section>
+    <div class="stack">${days}</div>
+    <button type="button" class="btn-primary" data-action="suggest">${anyEmpty ? 'Foreslå retter til de tomme dage' : 'Foreslå en ny uge inden for budget'}</button>`;
+}
+
+// The line in the recipe's own unit (2 tsk, ½ dåse); weights and volumes in g, kg, dl or l.
+function lineAmount(line, r, personer, ing, q, data) {
+  const e = data.enheder[line.enhed];
+  const metric = ['g', 'kg', 'ml', 'cl', 'dl', 'l'].includes(line.enhed);
+  if (metric && q != null) {
+    const base = e.type === 'vaegt' ? { basisenhed: 'g' } : { basisenhed: 'ml' };
+    return formatAmount((line.maengde / r.portioner) * personer * e.faktor, base);
+  }
+  return `${fraction((line.maengde / r.portioner) * personer)} ${esc(e?.navn ?? line.enhed ?? '')}`.trim();
+}
+
+export function retView(ctx) {
+  const { week, monday, data, sel } = ctx;
+  const day = week.dage[sel];
+  const r = recipeOf(day, data);
+  const a = `data-day="${sel}"`;
+  const back = `<button type="button" class="back" data-action="go" data-screen="uge">${icon('left')}Uge</button>`;
+  const used = new Set(week.dage.map((d) => d.opskrift));
+  const cur = r ? recipeCost(r, day.personer, data) : 0;
+  const swaps = data.opskrifter
+    .filter((o) => o.id !== day.opskrift)
+    .map((o) => ({ o, k: recipeCost(o, day.personer, data) }))
+    .sort((x, y) => x.k - y.k)
+    .map(({ o, k }) => {
+      const diff = k - cur;
+      return `<button type="button" class="swap" data-action="pick" ${a} data-recipe="${o.id}">
+        <span><strong>${esc(o.titel)}</strong><small>${o.tid_min ? `${o.tid_min} min · ` : ''}${esc(o.tags.join(', '))}${used.has(o.id) ? ' · allerede i ugen' : ''}</small></span>
+        <span class="num strong">${r ? `${diff >= 0 ? '+' : '−'}${kr(Math.abs(diff))}` : kr(k)}</span>
+      </button>`;
+    }).join('');
+  if (!r) {
+    return `${back}<p class="eyebrow">${dayLabel(monday, sel)}</p><h1>Vælg en ret</h1>
+      <div class="stack tight">${swaps}</div>`;
+  }
+  const cost = recipeCost(r, day.personer, data);
+  const ings = r.ingredienser.map((line) => {
+    const ing = data.ingredienser[line.ingrediens_id];
+    if (!ing) return '';
+    const q = toBase(line, r, day.personer, ing, data.enheder);
+    const on = isOnList(day, ing);
+    return `<div class="ing${on ? '' : ' off'}">
+      <span class="amt num">${lineAmount(line, r, day.personer, ing, q, data)}</span>
+      <span class="grow">${esc(ing.navn)}</span>
+      <button type="button" class="tick${on ? ' on' : ''}" data-action="toggle-ing" ${a} data-ing="${ing.id}" aria-pressed="${on}" aria-label="${esc(ing.navn)} på indkøbslisten"><span>${icon('check', 14)}</span></button>
+    </div>`;
+  }).join('');
+  return `${back}
+    <p class="eyebrow">${dayLabel(monday, sel)}</p>
+    <h1 class="title">${esc(r.titel)}</h1>
+    <div class="tags">
+      ${r.tid_min ? `<span>${r.tid_min} min</span>` : ''}${r.tags.map((t) => `<span>${esc(t)}</span>`).join('')}
+      <span class="good">${kr(cost / day.personer)} pr. person</span>
+    </div>
+    <section class="card row-card">
+      ${stepper('persons', `${day.personer} pers.`, 'personer', a)}
+      ${listChip(day.indkoeb, a)}
+      <span class="grow num strong right big">${kr(cost)}</span>
+    </section>
+    <section class="card list-card">
+      <div class="card-head"><h2>Ingredienser</h2><span class="eyebrow">På liste</span></div>
+      ${ings}
+    </section>
+    ${r.kilde_url ? `<a class="link-card" href="${esc(r.kilde_url)}" target="_blank" rel="noopener">Fremgangsmåde på ${esc(new URL(r.kilde_url).hostname.replace(/^www\./, ''))}${icon('out')}</a>` : ''}
+    <button type="button" class="btn-ghost" data-action="clear-day" ${a}>Ingen ret denne dag</button>
+    <h2 class="section">Byt med</h2>
+    <div class="stack tight">${swaps}</div>`;
+}
+
+export function indkoebView(ctx) {
+  const { week, monday, data } = ctx;
+  const list = shoppingList(week.dage, data);
+  const done = week.afkrydset;
+  const nDone = list.groups.reduce((s, g) => s + g.items.filter((it) => done[it.ing.id]).length, 0)
+    + week.ekstra.filter((x) => x.afkrydset).length;
+  const groups = list.groups.map((g) => `
+    <section class="card list-card">
+      <div class="card-head"><h2>${esc(g.kategori.navn)}</h2><span class="num small">≈ ${kr(g.kr)}</span></div>
+      ${g.items.map((it) => {
+        const isDone = !!done[it.ing.id];
+        const parts = it.dele.map((p) => `${DAGE_KORT[p.dag]} ${formatPart(p.maengde, it.ing)}`).join(' + ');
+        return `<button type="button" class="item${isDone ? ' done' : ''}" data-action="tick" data-ing="${it.ing.id}" aria-pressed="${isDone}">
+          <span class="ring">${icon('check', 13)}</span>
+          <span class="grow"><strong>${esc(it.ing.navn)}</strong><small>${parts}</small></span>
+          <span class="right"><strong class="num">${formatAmount(it.maengde, it.ing)}</strong><small class="num">≈ ${kr(it.kr)}</small></span>
+        </button>`;
+      }).join('')}
+    </section>`).join('');
+  const extras = week.ekstra.length ? `
+    <section class="card list-card">
+      <div class="card-head"><h2>Ekstra</h2></div>
+      ${week.ekstra.map((x, n) => `<div class="item-row">
+        <button type="button" class="item${x.afkrydset ? ' done' : ''}" data-action="tick-extra" data-n="${n}" aria-pressed="${!!x.afkrydset}">
+          <span class="ring">${icon('check', 13)}</span><span class="grow"><strong>${esc(x.tekst)}</strong></span></button>
+        <button type="button" class="round small" data-action="remove-extra" data-n="${n}" aria-label="Fjern ${esc(x.tekst)}">${icon('x', 14)}</button>
+      </div>`).join('')}
+    </section>` : '';
+  return `
+    <header class="screen-head"><div><h1>Indkøbsliste</h1>
+      <p class="sub">${weekLabel(monday).split(' · ')[0]} · ${list.count + week.ekstra.length} varer · ${nDone} i kurven · ≈ ${kr(list.total)}</p></div></header>
+    <form class="field" data-form="extra">
+      ${icon('plus', 16)}<label class="sr-only" for="extraInput">Tilføj vare</label>
+      <input id="extraInput" name="tekst" placeholder="Tilføj vare, fx toiletpapir" autocomplete="off">
+    </form>
+    ${list.groups.length || week.ekstra.length ? '' : '<p class="empty">Ingen retter på listen endnu.</p>'}
+    ${groups}${extras}
+    ${list.atHome.length ? `<section class="soft"><span class="eyebrow">Har hjemme</span><p>${list.atHome.map(esc).join(', ')}</p></section>` : ''}
+    ${list.unconverted.length ? `<section class="soft"><span class="eyebrow">Kunne ikke lægges sammen</span><p>${list.unconverted.map((u) => `${esc(u.tekst)} (${DAGE_KORT[u.dag]})`).join(', ')}</p></section>` : ''}`;
+}
+
+export function opskrifterView(ctx) {
+  const { week, data, query, tag } = ctx;
+  const tags = ['Alle', ...new Set(data.opskrifter.flatMap((r) => r.tags))];
+  const free = week.dage.findIndex((d) => !d.opskrift);
+  const used = new Set(week.dage.map((d) => d.opskrift));
+  const q = (query || '').trim().toLowerCase();
+  const rows = data.opskrifter
+    .filter((r) => (tag === 'Alle' || r.tags.includes(tag)) && (!q || r.titel.toLowerCase().includes(q)))
+    .map((r) => {
+      const inWeek = used.has(r.id);
+      const btn = inWeek
+        ? '<span class="pill good">I ugen</span>'
+        : free >= 0
+          ? `<button type="button" class="pill-btn" data-action="add" data-recipe="${r.id}" data-day="${free}">+ ${DAGE_KORT[free]}</button>`
+          : '';
+      return `<article class="card recipe">
+        <div class="grow"><span class="serif">${esc(r.titel)}</span>
+        <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.join(', '))} · ${kr(recipeCost(r, 1, data))}/pers.</small></div>${btn}
+      </article>`;
+    }).join('');
+  return `
+    <header class="screen-head"><div><h1>Opskrifter</h1><p class="sub">${data.opskrifter.length} opskrifter</p></div></header>
+    <label class="field">${icon('search', 16)}<span class="sr-only">Søg</span>
+      <input type="search" data-input="query" value="${esc(query)}" placeholder="Søg i opskrifter" autocomplete="off"></label>
+    <div class="chips">${tags.map((t) => `<button type="button" class="chip${t === tag ? ' on' : ''}" data-action="tag" data-tag="${esc(t)}" aria-pressed="${t === tag}">${esc(t)}</button>`).join('')}</div>
+    <div class="stack">${rows || '<p class="empty">Ingen opskrifter matcher.</p>'}</div>`;
+}
+
+export function budgetView(ctx) {
+  const { state, week, monday, data } = ctx;
+  const b = budgetSummary(week, state, data);
+  const costs = week.dage.map((d) => {
+    const r = recipeOf(d, data);
+    return r && d.indkoeb ? recipeCost(r, d.personer, data) : 0;
+  });
+  const max = Math.max(...costs, 1);
+  return `
+    <header class="screen-head"><div><h1>Budget</h1><p class="sub">Aftensmad · ${weekLabel(monday).split(' · ')[0]}</p></div></header>
+    <section class="card settings">
+      <div class="setting"><span>Ugebudget</span>
+        <div class="stepper wide">
+          <button type="button" data-action="budget" data-delta="-25" aria-label="25 kr mindre">−</button>
+          <label class="sr-only" for="budgetInput">Ugebudget i kr</label>
+          <input id="budgetInput" class="num" inputmode="numeric" data-input="budget" value="${state.budget}">
+          <button type="button" data-action="budget" data-delta="25" aria-label="25 kr mere">+</button>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Pr. dag</h2>
+      ${costs.map((c, i) => `<div class="bar-row"><span class="eyebrow">${DAGE_KORT[i]}</span>
+        <span class="bar"><span style="width:${(c / max) * 100}%"></span></span>
+        <span class="num strong right">${c ? kr(c) : '–'}</span></div>`).join('')}
+      <div class="total-row"><span>Indkøb</span><span class="num">${kr(b.planned)}</span></div>
+      <div class="total-row light"><span>Tilbage</span><span class="num ${b.left < 0 ? 'neg' : 'pos'}">${b.left < 0 ? '−' : ''}${kr(Math.abs(b.left))}</span></div>
+    </section>
+    <section class="card settings">
+      <div class="setting"><span>Personer som standard</span>${stepper('default-persons', state.standardPersoner, 'personer')}</div>
+      <div class="setting"><span>Maks. tid på hverdage</span>${stepper('max-time', `${state.maksTid} min`, 'minutter')}</div>
+    </section>
+    <p class="foot">Priser: eksempelpriser indtil REMA 1000-priserne er hentet.</p>`;
+}

@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { KATEGORIER, ENHEDER, INGREDIENSER, OPSKRIFTER } from '../src/eksempel.js';
+import {
+  toBase, shoppingList, recipeCost, formatAmount, formatPart, fraction, suggestWeek,
+  mondayOf, weekNumber, weekLabel, isOnList,
+} from '../src/plan.js';
+
+const data = { kategorier: KATEGORIER, enheder: ENHEDER, ingredienser: INGREDIENSER, opskrifter: OPSKRIFTER };
+const day = (opskrift, personer = 2, extra = {}) => ({ opskrift, personer, indkoeb: true, udeladt: {}, ...extra });
+const empty = () => day(null);
+
+test('1,5 and 2,5 cucumbers from two recipes add up to 4 stk', () => {
+  // Both recipes are for 4; cooked for 4 they need 1,5 and 2,5 agurk.
+  const days = [day('kyllingesalat', 4), empty(), day('frikadeller', 4), empty(), empty(), empty(), empty()];
+  const list = shoppingList(days, data);
+  const groent = list.groups.find((g) => g.kategori.id === 'frugt-groent');
+  const agurk = groent.items.find((it) => it.ing.id === 'agurk');
+  assert.equal(agurk.maengde, 4);
+  assert.equal(formatAmount(agurk.maengde, agurk.ing), '4 stk');
+  assert.deepEqual(agurk.dele.map((p) => [p.dag, formatPart(p.maengde, agurk.ing)]), [[0, '1½'], [2, '2½']]);
+});
+
+test('amounts scale with the number of persons', () => {
+  const r = OPSKRIFTER.find((o) => o.id === 'kyllingesalat');
+  const line = r.ingredienser.find((l) => l.ingrediens_id === 'kylling');
+  assert.equal(toBase(line, r, 2, INGREDIENSER.kylling, ENHEDER), 250);
+  assert.equal(toBase(line, r, 6, INGREDIENSER.kylling, ENHEDER), 750);
+});
+
+test('units convert to the basisenhed: dl to ml, kg to g, stk to g', () => {
+  const laks = OPSKRIFTER.find((o) => o.id === 'laks');
+  const kart = laks.ingredienser.find((l) => l.ingrediens_id === 'kartofler');
+  assert.equal(toBase(kart, laks, 4, INGREDIENSER.kartofler, ENHEDER), 1000);
+  const suppe = OPSKRIFTER.find((o) => o.id === 'linsesuppe');
+  const kokos = suppe.ingredienser.find((l) => l.ingrediens_id === 'kokosmaelk');
+  assert.equal(toBase(kokos, suppe, 4, INGREDIENSER.kokosmaelk, ENHEDER), 400);
+  // volume of something without g_pr_ml cannot be converted
+  assert.equal(toBase({ ingrediens_id: 'agurk', maengde: 1, enhed: 'dl' }, suppe, 4, INGREDIENSER.agurk, ENHEDER), null);
+});
+
+test('a dish off the list adds nothing; basisvarer go under Har hjemme', () => {
+  const days = [day('kyllingesalat', 2), day('laks', 2, { indkoeb: false }), empty(), empty(), empty(), empty(), empty()];
+  const list = shoppingList(days, data);
+  const ids = list.groups.flatMap((g) => g.items.map((it) => it.ing.id));
+  assert.ok(!ids.includes('laks'));
+  assert.ok(!ids.includes('salt'));
+  assert.ok(list.atHome.includes('Salt'));
+});
+
+test('an ingredient can be taken off or a basisvare put on for one day', () => {
+  const d = day('kyllingesalat', 2, { udeladt: { feta: true, olivenolie: false } });
+  assert.equal(isOnList(d, INGREDIENSER.feta), false);
+  assert.equal(isOnList(d, INGREDIENSER.olivenolie), true);
+  const list = shoppingList([d], data);
+  const ids = list.groups.flatMap((g) => g.items.map((it) => it.ing.id));
+  assert.ok(!ids.includes('feta'));
+  assert.ok(ids.includes('olivenolie'));
+});
+
+test('groups follow the aisle order', () => {
+  const days = OPSKRIFTER.slice(0, 7).map((r) => day(r.id));
+  const order = shoppingList(days, data).groups.map((g) => g.kategori.sortering);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test('the list total equals the cost of the dishes on it', () => {
+  const days = [day('kyllingesalat'), day('linsesuppe'), empty(), empty(), empty(), empty(), empty()];
+  const list = shoppingList(days, data);
+  const cost = recipeCost(OPSKRIFTER[0], 2, data) + recipeCost(OPSKRIFTER[1], 2, data);
+  assert.ok(Math.abs(list.total - cost) < 1e-9);
+});
+
+test('Danish amounts', () => {
+  assert.equal(fraction(1.5), '1½');
+  assert.equal(fraction(0.25), '¼');
+  assert.equal(fraction(3), '3');
+  assert.equal(formatAmount(1250, INGREDIENSER.kartofler), '1,3 kg');
+  assert.equal(formatAmount(400, INGREDIENSER.kokosmaelk), '4 dl');
+  assert.equal(formatAmount(1, INGREDIENSER.dild), '1 bundt');
+});
+
+test('suggestWeek fills free days with different dishes within budget, keeping locked ones', () => {
+  const days = [day('laks', 2, { laast: true }), ...Array.from({ length: 6 }, () => empty())];
+  let seed = 0;
+  const random = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  const out = suggestWeek(days, data, { budget: 400, random });
+  assert.equal(out[0].opskrift, 'laks');
+  const ids = out.map((d) => d.opskrift);
+  assert.equal(new Set(ids).size, 7);
+  const total = out.reduce((s, d) => s + recipeCost(OPSKRIFTER.find((r) => r.id === d.opskrift), d.personer, data), 0);
+  assert.ok(total <= 400, `total ${total}`);
+});
+
+test('weeks', () => {
+  assert.equal(mondayOf(new Date(2026, 11, 10)), '2026-12-07');
+  assert.equal(weekNumber('2026-12-14'), 51);
+  assert.equal(weekLabel('2026-12-14'), 'Uge 51 · 14.–20. december');
+  assert.equal(weekLabel('2026-12-28'), 'Uge 53 · 28. december–3. januar');
+});
+
+test('every example ingredient line has an ingredient and a known unit', () => {
+  for (const r of OPSKRIFTER) {
+    for (const l of r.ingredienser) {
+      const ing = INGREDIENSER[l.ingrediens_id];
+      assert.ok(ing, `${r.id}: ${l.ingrediens_id}`);
+      assert.ok(ENHEDER[l.enhed], `${r.id}: ${l.enhed}`);
+      assert.notEqual(toBase(l, r, 2, ing, ENHEDER), null, `${r.id}: ${l.ingrediens_id} ${l.enhed}`);
+    }
+  }
+});
