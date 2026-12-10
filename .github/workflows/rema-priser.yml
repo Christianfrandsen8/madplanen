@@ -37,6 +37,5 @@ jobs:
         env:
           SUPABASE_EMAIL: ${{ secrets.SUPABASE_EMAIL }}
           SUPABASE_PASSWORD: ${{ secrets.SUPABASE_PASSWORD }}
-          REMA_FELTER: ${{ github.event_name == 'push' && '1' || '' }}
           MODE: ${{ (inputs.gem || (github.event_name == 'schedule' && vars.REMA_GEM == 'ja')) && 'gem' || 'vis' }}
         run: python3 scripts/rema_priser.py "$MODE"

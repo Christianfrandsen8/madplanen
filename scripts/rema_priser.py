@@ -32,7 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 KAEDE = "rema"
@@ -46,12 +46,10 @@ SUPABASE_ANON_KEY = "sb_publishable_KCUX_5nXwEKSxrY3rarS3Q_flWpz9e4"
 # empty). Departments not listed (Pleje, Baby, Kiosk, ...) get no aisle.
 AFDELING_TIL_KATEGORI = {
     "frugt & grønt": "Frugt og grønt",
-    "brød": "Brød og bageri",
-    "brød & kager": "Brød og bageri",
-    "kød/fisk/fjerkræ": "Kød og fisk",
+    "brød & bavinchi": "Brød og bageri",
     "kød, fisk & fjerkræ": "Kød og fisk",
     "mejeri": "Mejeri og æg",
-    "ost": "Mejeri og æg",
+    "ost m.v.": "Mejeri og æg",
     "køl": "Køl (øvrigt)",
     "frost": "Frost",
     "kolonial": "Kolonial (pasta, ris, dåser)",
@@ -74,12 +72,16 @@ _SIZE = re.compile(
 )
 
 
+_PER_KG = re.compile(r"\b(pr\.?|per)\s*kg\b", re.IGNORECASE)
+
+
 def parse_size(text: str | None) -> tuple[Decimal | None, str | None]:
     if not text:
         return None, None
     m = _SIZE.search(text)
     if not m:
-        return None, None
+        # Sold by weight ("PR. KG."): the price is per kilo.
+        return (Decimal(1000), "g") if _PER_KG.search(text) else (None, None)
     count, amount, unit = m.groups()
     base, factor = _UNITS[unit.lower()]
     value = Decimal(amount.replace(",", ".")) * factor * (int(count) if count else 1)
@@ -130,12 +132,15 @@ def parse_product(p: dict, afdeling: str | None, kategori: str | None) -> Vare |
     if normal is None or p.get("id") is None:
         return None
     on_offer = bool(pricing.get("is_on_discount")) and price is not None and price < normal
-    campaign = pricing.get("campaign") or {}
+    # REMA gives the day the price changes back ("price_changes_on", type "campaign"), not a start.
+    changes_on = pricing.get("price_changes_on") if pricing.get("price_changes_type") == "campaign" else None
+    tilbud_til = (date.fromisoformat(str(changes_on)[:10]) - timedelta(days=1)).isoformat() if changes_on else None
     underline = p.get("underline")
     maengde, enhed = parse_size(underline)
     ean = p.get("ean") or p.get("gtin")
-    if not ean and isinstance(p.get("barcodes"), list) and p["barcodes"]:
-        ean = p["barcodes"][0]
+    codes = p.get("bar_codes") or p.get("barcodes")
+    if not ean and isinstance(codes, list) and codes:
+        ean = codes[0]
     return Vare(
         kaede_vare_id=str(p["id"]),
         navn=str(p.get("name") or "").strip(),
@@ -147,8 +152,8 @@ def parse_product(p: dict, afdeling: str | None, kategori: str | None) -> Vare |
         enhed=enhed,
         normalpris=normal,
         tilbudspris=price if on_offer else None,
-        tilbud_fra=_date(campaign.get("start_date") or pricing.get("campaign_start")) if on_offer else None,
-        tilbud_til=_date(campaign.get("end_date") or pricing.get("campaign_end")) if on_offer else None,
+        tilbud_fra=None,
+        tilbud_til=tilbud_til if on_offer else None,
         billede_url=_first_image(p.get("images")),
     )
 
@@ -285,6 +290,10 @@ def save(db: Db, varer: list[Vare]) -> dict:
 
 # --- Summary --------------------------------------------------------------------------------
 
+EKSEMPLER = ["agurk", "løg", "gulerødder", "kartofler", "hakket oksekød", "kyllingebryst", "laks",
+             "spaghetti", "ris", "letmælk", "smør", "æg", "piskefløde", "hakkede tomater", "citron"]
+
+
 def summary(varer: list[Vare]) -> str:
     by_dept: dict[str, list[Vare]] = {}
     for v in varer:
@@ -295,10 +304,15 @@ def summary(varer: list[Vare]) -> str:
                      f"{sum(1 for v in vs if v.tilbudspris)} | {sum(1 for v in vs if v.enhed)} |")
     lines.append(f"| **I alt** | | **{len(varer)}** | **{sum(1 for v in varer if v.tilbudspris)}** | "
                  f"**{sum(1 for v in varer if v.enhed)}** |")
-    lines += ["", "Eksempler:", "", "| Vare | Størrelse | Normalpris | Tilbud |", "|---|---|--:|--:|"]
-    for v in varer[:15]:
+    lines += ["", "Eksempler:", "", "| Vare | Størrelse | Normalpris | Tilbud | Tilbud til |", "|---|---|--:|--:|--|"]
+    examples = []
+    for word in EKSEMPLER:
+        hit = next((v for v in varer if v.navn.lower().startswith(word) and v not in examples), None)
+        if hit:
+            examples.append(hit)
+    for v in examples or varer[:15]:
         size = f"{v.maengde} {v.enhed}" if v.enhed else (v.underline or "–")
-        lines.append(f"| {v.navn} | {size} | {v.normalpris} | {v.tilbudspris or ''} |")
+        lines.append(f"| {v.navn} | {size} | {v.normalpris} | {v.tilbudspris or ''} | {v.tilbud_til or ''} |")
     return "\n".join(lines)
 
 
@@ -318,13 +332,6 @@ def main(argv=None) -> int:
         print("Fandt ingen varer i REMA 1000's katalog: formatet har måske ændret sig.", file=sys.stderr)
         return 1
 
-    if os.environ.get("REMA_FELTER"):
-        for p, afd, kat in walk_catalogue(data):
-            if (p.get("pricing") or {}).get("is_on_discount"):
-                print(json.dumps(p, ensure_ascii=False)[:3000])
-                break
-        top = data if isinstance(data, dict) else {}
-        print("TOP KEYS", list(top.keys())[:20])
     text = summary(varer)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

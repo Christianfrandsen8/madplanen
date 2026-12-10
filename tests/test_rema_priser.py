@@ -13,11 +13,11 @@ CATALOGUE = {"data": {"name": "Rema1000 DK", "departments": [
              "pricing": {"price": 6, "normal_price": 6, "is_on_discount": False}},
             {"id": 102, "name": "PEBERFRUGTER", "underline": "3 STK. / SPANIEN",
              "pricing": {"price": 15, "normal_price": 20, "is_on_discount": True,
-                         "campaign": {"start_date": "2026-12-07", "end_date": "2026-12-13"}}},
+                         "price_changes_on": "2026-12-14", "price_changes_type": "campaign"}},
         ]}]},
     {"id": 60, "name": "Mejeri", "categories": [
         {"id": 2, "name": "Mælk", "items": [
-            {"id": 201, "name": "LETMÆLK", "underline": "1 LTR. / ARLA", "ean": "5701234567890",
+            {"id": 201, "name": "LETMÆLK", "underline": "1 LTR. / ARLA", "bar_codes": ["5701234567890"],
              "pricing": {"price": 12.95, "normal_price": 12.95, "is_on_discount": False},
              "images": [{"small": "s.jpg", "medium": "m.jpg"}]},
             {"id": 202, "name": "YOGHURT", "underline": "2 X 500 GR.",
@@ -38,6 +38,7 @@ class SizeTest(unittest.TestCase):
             "2 X 125 GR.": (Decimal("250"), "g"),
             "6 STK.": (Decimal("6"), "stk"),
             "PR. BDT.": (None, None),
+            "PR. KG. / SPANIEN": (Decimal("1000"), "g"),
             None: (None, None),
         }
         for text, (amount, unit) in cases.items():
@@ -58,7 +59,7 @@ class CatalogueTest(unittest.TestCase):
     def test_offer(self):
         p = self.varer["102"]
         self.assertEqual((p.normalpris, p.tilbudspris), (Decimal("20.00"), Decimal("15.00")))
-        self.assertEqual((p.tilbud_fra, p.tilbud_til), ("2026-12-07", "2026-12-13"))
+        self.assertEqual((p.tilbud_fra, p.tilbud_til), (None, "2026-12-13"))
         self.assertEqual((p.maengde, p.enhed), (Decimal("3"), "stk"))
 
     def test_fields(self):
