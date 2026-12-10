@@ -25,7 +25,7 @@ insert into public.indkoebskategori (id, navn, sortering) values
   ('mejeri',        'Mejeri og æg',            5),
   ('koel',          'Køl (øvrigt)',            6),
   ('frost',         'Frost',                   7),
-  ('kolonial',      'Kolonial',                8),
+  ('kolonial',      'Kolonial (pasta, ris, dåser)', 8),
   ('krydderier',    'Krydderier og bagning',   9),
   ('olie-saucer',   'Olie, eddike og saucer', 10),
   ('drikkevarer',   'Drikkevarer',            11),
