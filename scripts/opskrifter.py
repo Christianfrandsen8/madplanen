@@ -43,6 +43,8 @@ UNITS = {
     "dåse": "daase", "dåser": "daase", "ds": "daase",
     "pakke": "pakke", "pakker": "pakke", "pk": "pakke",
     "skive": "skive", "skiver": "skive",
+    "stængel": "staengel", "stængler": "staengel", "håndfuld": "haandfuld", "håndfulde": "haandfuld",
+    "ark": "ark", "nip": "knsp", "drys": "knsp", "dråbe": "draabe", "dråber": "draabe",
 }
 FRACTIONS = {"½": Fraction(1, 2), "¼": Fraction(1, 4), "¾": Fraction(3, 4),
              "⅓": Fraction(1, 3), "⅔": Fraction(2, 3), "⅛": Fraction(1, 8)}
@@ -181,9 +183,53 @@ def parse_recipe(page: str, url: str) -> dict | None:
                 "kategorier": _texts(node.get("recipeCategory")),
                 "tags": _texts(node.get("keywords")),
                 "billede_url": image,
-                "ingredienser": [dict(l, sortering=i) for i, l in enumerate(lines)],
+                "ingredienser": [dict(l, gruppe=None, sortering=i) for i, l in enumerate(lines)],
             }
-    return None
+    return parse_microdata(page, url)
+
+
+def _strip(fragment: str) -> str:
+    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+def _prop(page: str, name: str) -> str | None:
+    m = re.search(rf'<(\w+)[^>]*itemprop="{name}"[^>]*>(.*?)</\1>', page, re.S)
+    return _strip(m.group(2)) if m else None
+
+
+def parse_microdata(page: str, url: str) -> dict | None:
+    """Valdemarsro marks recipes up with schema.org microdata (itemprop), not JSON-LD.
+    Ingredient headers (li.ingredient-header) become each line's gruppe. The site's cookTime and
+    totalTime are swapped (cookTime is "Tid i alt"), so the larger of the two is the total."""
+    if "schema.org/Recipe" not in page:
+        return None
+    lst = re.search(r'<ul class="ingredientlist[^"]*">(.*?)</ul>', page, re.S)
+    if not lst:
+        return None
+    lines, gruppe = [], None
+    for cls, body in re.findall(r'<li([^>]*)>(.*?)</li>', lst.group(1), re.S):
+        text = _strip(body)
+        if not text:
+            continue
+        if "ingredient-header" in cls:
+            gruppe = text
+        elif "recipeIngredient" in cls:
+            lines.append(dict(parse_ingredient(text), gruppe=gruppe))
+    title = re.search(r'<h\d[^>]*itemprop="name"[^>]*>(.*?)</h\d>', page, re.S)
+    image = re.search(r'<img[^>]*src="([^"]+)"[^>]*itemprop="image"', page) or \
+        re.search(r'<meta property="og:image" content="([^"]+)"', page)
+    times = [t for t in (iso_minutes(_prop(page, "cookTime")), iso_minutes(_prop(page, "totalTime"))) if t]
+    return {
+        "titel": _strip(title.group(1)) if title else "",
+        "kilde": "valdemarsro",
+        "kilde_url": url,
+        "portioner": portions(_prop(page, "recipeYield")),
+        "tid_min": max(times) if times else None,
+        "kategorier": _texts(_prop(page, "recipeCategory")),
+        "tags": _texts(_prop(page, "keywords")),
+        "billede_url": image.group(1) if image else None,
+        "ingredienser": [dict(l, sortering=i) for i, l in enumerate(lines)],
+    }
 
 
 def sitemap_urls(xml: str) -> list[str]:
@@ -235,11 +281,13 @@ class Fetcher:
                 continue
             locs = sitemap_urls(xml)
             if "<sitemapindex" in xml:
-                wanted = [u for u in locs if re.search(r"opskrift|recipe|post", u, re.I)]
+                wanted = [u for u in locs if re.search(r"/(opskrift|recipe|post)-sitemap\d*\.xml", u, re.I)]
                 queue.extend(wanted or locs)
             else:
-                pages.extend(u for u in locs if u.startswith(self.site))
-        return list(dict.fromkeys(pages))
+                pages.extend(u for u in locs if u.startswith(self.site)
+                             and not re.search(r"/(tag|category|kategori)/", u))
+        # Newest first: the sitemaps list the oldest posts (book tips, not recipes) first.
+        return list(dict.fromkeys(reversed(pages)))
 
 
 def fetch_all(fetcher: Fetcher, out: Path, limit: int | None = None, log=print) -> int:

@@ -33,6 +33,8 @@ class IngredientTest(unittest.TestCase):
         self.check("1/2 tsk karry", 0.5, "tsk", "karry")
         self.check("½ bdt. persille", 0.5, "bundt", "persille")
         self.check("salt og peber", None, None, "salt og peber")
+        self.check("3 stængler frisk timian", 3.0, "staengel", "frisk timian")
+        self.check("2 håndfulde persille, finthakket", 2.0, "haandfuld", "persille")
 
     def test_optional_and_slug(self):
         r = o.parse_ingredient("evt. 1 spsk sukker")
@@ -62,7 +64,8 @@ class FetcherTest(unittest.TestCase):
         pages = {
             f"{site}/robots.txt": robots,
             f"{site}/sitemap_index.xml": "<sitemapindex><sitemap><loc>https://s.dk/opskrift-sitemap.xml</loc></sitemap>"
-                                         "<sitemap><loc>https://s.dk/page-sitemap.xml</loc></sitemap></sitemapindex>",
+                                         "<sitemap><loc>https://s.dk/page-sitemap.xml</loc></sitemap>"
+                                         "<sitemap><loc>https://s.dk/post_tag-sitemap.xml</loc></sitemap></sitemapindex>",
             f"{site}/opskrift-sitemap.xml": "<urlset><url><loc>https://s.dk/a/</loc></url><url><loc>https://s.dk/privat/b/</loc></url></urlset>",
             f"{site}/a/": page(RECIPE),
         }
@@ -82,6 +85,7 @@ class FetcherTest(unittest.TestCase):
             self.assertEqual(o.fetch_all(f, out, log=lambda *_: None), 1)
             self.assertNotIn("https://s.dk/privat/b/", self.opened)
             self.assertNotIn("https://s.dk/page-sitemap.xml", self.opened)
+            self.assertNotIn("https://s.dk/post_tag-sitemap.xml", self.opened)
             self.assertTrue(self.slept and all(s > 0 for s in self.slept))
             # A second run skips what is already saved.
             self.assertEqual(o.fetch_all(f, out, log=lambda *_: None), 0)
@@ -93,3 +97,18 @@ class FetcherTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MicrodataTest(unittest.TestCase):
+    def test_valdemarsro_page(self):
+        page = (Path(__file__).parent / "valdemarsro_aeblekage.html").read_text(encoding="utf-8")
+        r = o.parse_recipe(page, "https://www.valdemarsro.dk/gammeldags-aeblekage/")
+        self.assertEqual(r["titel"], "Gammeldags Æblekage")
+        self.assertEqual((r["portioner"], r["tid_min"]), (4, 60))
+        self.assertEqual(r["kategorier"], ["Dessert"])
+        self.assertIn("Efterår", r["tags"])
+        self.assertEqual(len(r["ingredienser"]), 11)
+        first = r["ingredienser"][0]
+        self.assertEqual((first["maengde"], first["enhed"], first["navn"], first["gruppe"]),
+                         (800, "g", "æble", "Æblegrød"))
+        self.assertEqual(r["ingredienser"][-1]["gruppe"], "Flødeskum")

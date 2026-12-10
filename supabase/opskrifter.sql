@@ -57,7 +57,11 @@ insert into public.enhed (kode, navn, type, faktor) values
   ('bundt', 'bundt',       'antal',   1),
   ('daase', 'dåse',        'antal',   1),
   ('pakke', 'pakke',       'antal',   1),
-  ('skive', 'skive',       'antal',   1)
+  ('skive', 'skive',       'antal',   1),
+  ('staengel',  'stængel',  'antal',   1),
+  ('haandfuld', 'håndfuld', 'antal',   1),
+  ('ark',       'ark',      'antal',   1),
+  ('draabe',    'dråbe',    'volumen', 0.05)
 on conflict (kode) do nothing;
 
 -- One row per thing you buy or cook with; the id is a slug ('agurk', 'hakket-oksekoed').
