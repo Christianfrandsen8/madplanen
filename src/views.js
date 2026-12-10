@@ -1,6 +1,6 @@
 // HTML for each screen. Every tap target carries data-action (and data-* arguments) for main.js.
 import {
-  DAGE_KORT, dayLabel, weekLabel, recipeOf, recipeCost, shoppingList, formatAmount, formatPart,
+  DAGE_KORT, dayLabel, weekLabel, recipeOf, recipeCost, shoppingList, formatAmount, formatPart, formatBuy,
   isOnList, toBase, kr, fraction,
 } from './plan.js';
 
@@ -173,11 +173,15 @@ export function indkoebView(ctx) {
       <div class="card-head"><h2>${esc(g.kategori.navn)}</h2><span class="num small">${g.items.some((it) => it.kilde === 'eksempel') ? '≈ ' : ''}${kr(g.kr)}</span></div>
       ${g.items.map((it) => {
         const isDone = !!done[it.ing.id];
-        const parts = it.dele.map((p) => `${DAGE_KORT[p.dag]} ${formatPart(p.maengde, it.ing)}`).join(' + ');
+        // Per day what the dishes use, and the sum when it is less than what is bought.
+        const used = it.dele.map((p) => `${DAGE_KORT[p.dag]} ${formatPart(p.maengde, it.ing)}`).join(' + ');
+        const sum = formatAmount(it.maengde, it.ing);
+        const buy = formatBuy(it);
+        const parts = it.dele.length > 1 && sum !== buy && (it.pakker || it.koeb != null) ? `${used} = ${sum}` : used;
         return `<button type="button" class="item${isDone ? ' done' : ''}" data-action="tick" data-ing="${it.ing.id}" aria-pressed="${isDone}">
           <span class="ring">${icon('check', 13)}</span>
           <span class="grow"><strong>${esc(it.ing.navn)}</strong><small>${parts}</small></span>
-          <span class="right"><strong class="num">${formatAmount(it.maengde, it.ing)}</strong>${priceTag(it)}</span>
+          <span class="right"><strong class="num">${buy}</strong>${priceTag(it)}</span>
         </button>`;
       }).join('')}
     </section>`).join('');

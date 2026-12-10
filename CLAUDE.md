@@ -36,7 +36,13 @@ family as MyMoney (`christianfrandsen8/create-a-repository-on-github-mymoney`).
   These are `madplan.til_indkoebsliste` and `madplan_udeladt` in Supabase.
 - The list adds amounts in the ingredient's basisenhed (g, ml, stk), so 1½ + 2½ agurk = 4 stk,
   shown with its parts ("Man 1½ + Ons 2½"). Lines that cannot be converted are listed apart.
-- Indkøb (top of Uge, Budget) = the shopping list's cost: dishes on the list, without basisvarer.
+- The list buys what can be bought (`buyable`, `formatBuy` in plan.js): a linked ingredient in whole
+  REMA packages, the cheapest mix of its linked products that covers the need (`pakker` from
+  `ingrediens_vare` + `vare` + `vare_aktuel_pris`, `packagesById` in cloud.js), e.g. 1 × 1 kg løg,
+  1 × 800 g instead of 2 × 400 g; an unlinked counted item rounded up to whole stk (¾ agurk = 1 stk);
+  unlinked g/ml as needed. Priced as bought. The per-day parts show what the dishes use.
+- Indkøb (top of Uge, Budget) = the shopping list's cost as bought: dishes on the list, without basisvarer.
+  The day costs (Uge, Ret, suggestions) stay what the dish uses.
 - Prices (`priceOf`): the REMA 1000 price when the ingredient is linked to a product
   (`ingrediens_vare`), shown plain (orange while on offer); else the example price, shown "≈ kr".
   Any ≈ line makes the totals ≈. Budget tab: sign-in, "Varer med pris n af N", Hent igen.

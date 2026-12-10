@@ -1,5 +1,5 @@
 // Bump CACHE_NAME on every change to app files, or phones keep the old version.
-const CACHE_NAME = 'madplanen-v2';
+const CACHE_NAME = 'madplanen-v3';
 const FRESH = { cache: 'no-cache' };
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
