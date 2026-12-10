@@ -290,8 +290,8 @@ class Fetcher:
         return list(dict.fromkeys(reversed(pages)))
 
 
-def fetch_all(fetcher: Fetcher, out: Path, limit: int | None = None, log=print) -> int:
-    done = set()
+def fetch_all(fetcher: Fetcher, out: Path, limit: int | None = None, log=print, skip=()) -> int:
+    done = set(skip)
     if out.exists():
         for line in out.read_text(encoding="utf-8").splitlines():
             if line.strip():
@@ -336,13 +336,67 @@ def main(argv=None):
     h = sub.add_parser("hent")
     h.add_argument("--max", type=int)
     h.add_argument("--ud", type=Path, default=Path("opskrifter.jsonl"))
+    h.add_argument("--kun-nye", action="store_true",
+                   help="skip recipes already in Supabase (needs SUPABASE_ACCESS_TOKEN)")
     v = sub.add_parser("vis")
     v.add_argument("fil", type=Path)
+    q = sub.add_parser("sql", help="write the SQL that loads the file into Supabase")
+    q.add_argument("fil", type=Path)
+    q.add_argument("--ud", type=Path, default=Path("sql"))
+    q.add_argument("--pr-fil", type=int, default=200, help="recipes per SQL file")
+    g = sub.add_parser("gem", help="run the SQL files through the Management API (SUPABASE_ACCESS_TOKEN)")
+    g.add_argument("filer", type=Path, nargs="+")
     a = ap.parse_args(argv)
     if a.cmd == "hent":
-        fetch_all(Fetcher(), a.ud, a.max)
-    else:
+        skip = saved_urls() if a.kun_nye else ()
+        fetch_all(Fetcher(), a.ud, a.max, skip=skip)
+    elif a.cmd == "vis":
         print(json.dumps(summary(a.fil), ensure_ascii=False, indent=2))
+    elif a.cmd == "sql":
+        for f in write_sql(a.fil, a.ud, a.pr_fil):
+            print(f)
+    else:
+        run_sql(a.filer)
+
+
+PROJECT_REF = "btsvtxlwgrikkoonewcg"
+
+
+def write_sql(src: Path, out: Path, per_file: int = 200) -> list[Path]:
+    """00_ingrediens.sql, then the recipes in files of per_file statements, each in a transaction."""
+    import ingredienser as ing
+    items, recipes = ing.build(ing.load_jsonl(src))
+    out.mkdir(parents=True, exist_ok=True)
+    files = [out / "00_ingrediens.sql"]
+    files[0].write_text(ing.ingrediens_sql(items), encoding="utf-8")
+    for n, start in enumerate(range(0, len(recipes), per_file), 1):
+        f = out / f"{n:02d}_opskrifter.sql"
+        body = "".join(ing.recipe_sql(r) for r in recipes[start:start + per_file])
+        f.write_text("begin;\n" + body + "commit;\n", encoding="utf-8")
+        files.append(f)
+    return files
+
+
+def query(sql: str):
+    import os
+    token = os.environ["SUPABASE_ACCESS_TOKEN"]
+    req = urllib.request.Request(
+        f"https://api.supabase.com/v1/projects/{PROJECT_REF}/database/query",
+        data=json.dumps({"query": sql}).encode(), method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                 "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return json.loads(r.read() or b"null")
+
+
+def saved_urls() -> set[str]:
+    return {r["kilde_url"] for r in query("select kilde_url from public.opskrift where kilde_url is not null") or []}
+
+
+def run_sql(files) -> None:
+    for f in files:
+        query(Path(f).read_text(encoding="utf-8"))
+        print(f, "ok")
 
 
 if __name__ == "__main__":

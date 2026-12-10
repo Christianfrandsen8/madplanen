@@ -1,0 +1,51 @@
+# Fetches recipes from valdemarsro.dk and saves them in Supabase (tables from supabase/opskrifter.sql,
+# run those first with the "Supabase SQL" workflow). Started by hand from the Actions tab: pressing
+# Run is the go for writing. "Kun nye" skips recipes already saved, so a later run only adds new ones.
+# The crawler obeys robots.txt and waits at least 3 s between pages; a full run takes about 2½ hours.
+#
+# Needs the repository secret SUPABASE_ACCESS_TOKEN (see supabase-sql.yml).
+name: Hent opskrifter
+
+on:
+  workflow_dispatch:
+    inputs:
+      maks:
+        description: "Højst så mange opskrifter (tom = alle)"
+        required: false
+        default: ""
+      kun_nye:
+        description: "Kun nye opskrifter"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: opskrifter
+
+jobs:
+  hent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      MAKS: ${{ inputs.maks }}
+      KUN_NYE: ${{ inputs.kun_nye }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hent
+        timeout-minutes: 300
+        run: |
+          set -euo pipefail
+          args=()
+          case "$MAKS" in "") ;; *[!0-9]*) echo "maks skal være et tal"; exit 1;; *) args+=(--max "$MAKS");; esac
+          [ "$KUN_NYE" = "true" ] && args+=(--kun-nye)
+          python3 -u scripts/opskrifter.py hent --ud opskrifter.jsonl "${args[@]}"
+          python3 scripts/opskrifter.py vis opskrifter.jsonl
+      - name: Gem i Supabase
+        if: always()
+        run: |
+          set -euo pipefail
+          [ -s opskrifter.jsonl ] || { echo "Ingen nye opskrifter"; exit 0; }
+          python3 scripts/opskrifter.py sql opskrifter.jsonl --ud sql
+          python3 scripts/opskrifter.py gem sql/*.sql

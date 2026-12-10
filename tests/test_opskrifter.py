@@ -112,3 +112,37 @@ class MicrodataTest(unittest.TestCase):
         self.assertEqual((first["maengde"], first["enhed"], first["navn"], first["gruppe"]),
                          (800, "g", "æble", "Æblegrød"))
         self.assertEqual(r["ingredienser"][-1]["gruppe"], "Flødeskum")
+
+
+import ingredienser as ing  # noqa: E402
+
+
+class IngrediensTest(unittest.TestCase):
+    def test_resolve(self):
+        self.assertEqual(ing.resolve("frisk timian"), "timian")
+        self.assertEqual(ing.resolve("gulerødder"), "gulerod")
+        self.assertEqual(ing.resolve("øko citron"), "citron")
+        self.assertEqual(ing.resolve("salt og friskkværnet peber"), "salt-og-peber")
+        self.assertEqual(ing.resolve("vand til det dækker"), "vand")
+        self.assertEqual(ing.resolve("kyllingefilet"), "kylling")
+
+    def test_aisles(self):
+        self.assertEqual(ing.aisle("kokosmælk"), "kolonial")
+        self.assertEqual(ing.aisle("tørret timian"), "krydderier")
+        self.assertEqual(ing.aisle("timian"), "frugt-groent")
+        self.assertEqual(ing.aisle("hakket svinekød"), "koed-fisk")
+        self.assertEqual(ing.aisle("frosne hindbær"), "frost")
+        self.assertEqual(ing.aisle("hvid portvin"), "drikkevarer")
+
+    def test_build_and_sql(self):
+        r = o.parse_recipe(page(RECIPE), "https://www.valdemarsro.dk/k/")
+        items, recipes = ing.build([r])
+        self.assertEqual(items["hvidloeg"]["navn"], "Hvidløg")          # seed kept
+        self.assertEqual(recipes[0]["ingredienser"][5]["ingrediens_id"], "kylling")
+        r2 = o.parse_recipe(page(dict(RECIPE["@graph"][1], recipeIngredient=["200 g frosne hindbær"])), "u2")
+        items, _ = ing.build([r2])
+        self.assertEqual((items["frosne-hindbaer"]["kategori_id"], items["frosne-hindbaer"]["basisenhed"]), ("frost", "g"))
+        sql = ing.recipe_sql(recipes[0])
+        self.assertIn("on conflict (kilde_url)", sql)
+        self.assertIn("'Kylling i karry'", sql)
+        self.assertIn("insert into public.ingrediens", ing.ingrediens_sql(items))
