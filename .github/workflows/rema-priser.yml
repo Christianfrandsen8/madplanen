@@ -1,0 +1,39 @@
+# Fetches REMA 1000's product range and prices every week (scripts/rema_priser.py).
+#
+# Until the repository variable REMA_GEM is set to "ja", every run only shows what it found
+# (in the run's summary) and writes nothing. Run it by hand from the Actions tab to preview.
+#
+# Saving needs two repository secrets (Settings -> Secrets and variables -> Actions), the same
+# household login as MyMoney: SUPABASE_EMAIL and SUPABASE_PASSWORD.
+name: REMA 1000 prices
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC; REMA's weekly offers start on Mondays
+  workflow_dispatch:
+    inputs:
+      gem:
+        description: "Gem i Supabase"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: python3 -m unittest discover -s tests
+      - name: Fetch (and save when enabled)
+        env:
+          SUPABASE_EMAIL: ${{ secrets.SUPABASE_EMAIL }}
+          SUPABASE_PASSWORD: ${{ secrets.SUPABASE_PASSWORD }}
+          MODE: ${{ (inputs.gem || (github.event_name == 'schedule' && vars.REMA_GEM == 'ja')) && 'gem' || 'vis' }}
+        run: python3 scripts/rema_priser.py "$MODE"

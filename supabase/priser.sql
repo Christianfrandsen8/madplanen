@@ -48,19 +48,27 @@ create table if not exists public.ingrediens_vare (
   primary key (ingrediens_id, vare_id)
 );
 
--- Latest price per product, with the offer only while it is valid.
-create or replace view public.vare_aktuel_pris as
+-- Latest saved price row per product, as fetched (the fetch job compares against it).
+create or replace view public.vare_seneste_pris as
 select distinct on (p.vare_id)
-  p.vare_id,
-  p.normalpris,
-  case when p.tilbudspris is not null
-        and (p.tilbud_fra is null or p.tilbud_fra <= current_date)
-        and (p.tilbud_til is null or p.tilbud_til >= current_date)
-       then p.tilbudspris end as tilbudspris,
-  p.tilbud_til,
-  p.hentet
+  p.vare_id, v.kaede, v.kaede_vare_id,
+  p.normalpris, p.tilbudspris, p.tilbud_fra, p.tilbud_til, p.hentet
 from public.vare_pris p
+join public.vare v on v.id = p.vare_id
 order by p.vare_id, p.hentet desc;
+
+-- Current price per product, with the offer only while it is valid.
+create or replace view public.vare_aktuel_pris as
+select
+  s.vare_id,
+  s.normalpris,
+  case when s.tilbudspris is not null
+        and (s.tilbud_fra is null or s.tilbud_fra <= current_date)
+        and (s.tilbud_til is null or s.tilbud_til >= current_date)
+       then s.tilbudspris end as tilbudspris,
+  s.tilbud_til,
+  s.hentet
+from public.vare_seneste_pris s;
 
 -- kr per basisenhed per ingredient: the preferred product, else the cheapest.
 create or replace view public.ingrediens_pris as
@@ -80,6 +88,7 @@ join public.vare_aktuel_pris a on a.vare_id = v.id
 order by iv.ingrediens_id, iv.foretrukken desc,
   coalesce(a.tilbudspris, a.normalpris) / nullif(coalesce(iv.basis_pr_pakke, v.maengde), 0) asc nulls last;
 
+alter view public.vare_seneste_pris set (security_invoker = true);
 alter view public.vare_aktuel_pris set (security_invoker = true);
 alter view public.ingrediens_pris set (security_invoker = true);
 
