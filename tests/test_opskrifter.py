@@ -1,0 +1,95 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import opskrifter as o  # noqa: E402
+
+
+def page(recipe):
+    return f'<html><head><script type="application/ld+json">{json.dumps(recipe)}</script></head></html>'
+
+
+RECIPE = {"@context": "https://schema.org", "@graph": [
+    {"@type": "WebPage", "name": "x"},
+    {"@type": "Recipe", "name": "Kylling i karry", "recipeYield": ["4", "4 personer"],
+     "totalTime": "PT1H15M", "recipeCategory": "Aftensmad", "keywords": "kylling, hverdag",
+     "image": {"url": "https://example.dk/k.jpg"},
+     "recipeIngredient": ["1½ agurk", "2-3 fed hvidløg", "1,5 dl piskefløde, kold", "salt og peber",
+                          "evt. 1 spsk sukker", "500 g kyllingebryst", "1/2 tsk karry"]}]}
+
+
+class IngredientTest(unittest.TestCase):
+    def check(self, line, maengde, enhed, navn):
+        r = o.parse_ingredient(line)
+        self.assertEqual((r["maengde"], r["enhed"], r["navn"]), (maengde, enhed, navn), line)
+
+    def test_lines(self):
+        self.check("1½ agurk", 1.5, "stk", "agurk")
+        self.check("1,5 dl piskefløde, kold", 1.5, "dl", "piskefløde")
+        self.check("2-3 fed hvidløg", 3.0, "fed", "hvidløg")
+        self.check("1/2 tsk karry", 0.5, "tsk", "karry")
+        self.check("½ bdt. persille", 0.5, "bundt", "persille")
+        self.check("salt og peber", None, None, "salt og peber")
+
+    def test_optional_and_slug(self):
+        r = o.parse_ingredient("evt. 1 spsk sukker")
+        self.assertTrue(r["valgfri"])
+        self.assertEqual((r["maengde"], r["enhed"], r["navn"]), (1.0, "spsk", "sukker"))
+        self.assertEqual(o.slug("Hakket oksekød"), "hakket-oksekoed")
+
+
+class RecipeTest(unittest.TestCase):
+    def test_json_ld(self):
+        r = o.parse_recipe(page(RECIPE), "https://www.valdemarsro.dk/kylling/")
+        self.assertEqual(r["titel"], "Kylling i karry")
+        self.assertEqual(r["portioner"], 4)
+        self.assertEqual(r["tid_min"], 75)
+        self.assertEqual(r["tags"], ["kylling", "hverdag"])
+        self.assertEqual(r["billede_url"], "https://example.dk/k.jpg")
+        self.assertEqual(len(r["ingredienser"]), 7)
+        self.assertNotIn("fremgangsmaade", r)
+
+    def test_no_recipe(self):
+        self.assertIsNone(o.parse_recipe("<html></html>", "u"))
+
+
+class FetcherTest(unittest.TestCase):
+    def make(self, robots):
+        site = "https://s.dk"
+        pages = {
+            f"{site}/robots.txt": robots,
+            f"{site}/sitemap_index.xml": "<sitemapindex><sitemap><loc>https://s.dk/opskrift-sitemap.xml</loc></sitemap>"
+                                         "<sitemap><loc>https://s.dk/page-sitemap.xml</loc></sitemap></sitemapindex>",
+            f"{site}/opskrift-sitemap.xml": "<urlset><url><loc>https://s.dk/a/</loc></url><url><loc>https://s.dk/privat/b/</loc></url></urlset>",
+            f"{site}/a/": page(RECIPE),
+        }
+        self.opened, self.slept = [], []
+        clock = iter(range(0, 1000))
+
+        def opener(url):
+            self.opened.append(url)
+            return pages[url]
+        return o.Fetcher(site, opener=opener, sleep=self.slept.append, clock=lambda: next(clock))
+
+    def test_obeys_robots_and_delay(self):
+        f = self.make("User-agent: *\nDisallow: /privat/\nCrawl-delay: 10\n")
+        self.assertEqual(f.delay, 10)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "o.jsonl"
+            self.assertEqual(o.fetch_all(f, out, log=lambda *_: None), 1)
+            self.assertNotIn("https://s.dk/privat/b/", self.opened)
+            self.assertNotIn("https://s.dk/page-sitemap.xml", self.opened)
+            self.assertTrue(self.slept and all(s > 0 for s in self.slept))
+            # A second run skips what is already saved.
+            self.assertEqual(o.fetch_all(f, out, log=lambda *_: None), 0)
+            self.assertEqual(o.summary(out)["opskrifter"], 1)
+
+    def test_minimum_delay(self):
+        self.assertEqual(self.make("User-agent: *\nAllow: /\n").delay, o.DELAY_MIN)
+
+
+if __name__ == "__main__":
+    unittest.main()
