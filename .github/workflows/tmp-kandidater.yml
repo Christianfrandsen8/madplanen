@@ -1,0 +1,11 @@
+name: tmp kandidater
+on:
+  push:
+    branches: [claude/project-thread-y270zi]
+    paths: ["tmp/kandidater.py"]
+jobs:
+  k:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tmp/kandidater.py
