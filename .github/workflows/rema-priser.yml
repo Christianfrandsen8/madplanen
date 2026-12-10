@@ -1,0 +1,41 @@
+# Fetches REMA 1000's product range and prices every week (scripts/rema_priser.py).
+#
+# The Monday run saves (Christian's go, 2026-12-10). Runs by hand from the Actions tab only show
+# what they found, unless "Gem i Supabase" is ticked; so do pushes that change the script.
+#
+# Saving needs two repository secrets (Settings -> Secrets and variables -> Actions), the same
+# household login as MyMoney: SUPABASE_EMAIL and SUPABASE_PASSWORD.
+name: REMA 1000 prices
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC; REMA's weekly offers start on Mondays
+  push: # preview only, to check the parser against the live catalogue
+    paths: ["scripts/rema_priser.py", ".github/workflows/rema-priser.yml"]
+  workflow_dispatch:
+    inputs:
+      gem:
+        description: "Gem i Supabase"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: python3 -m unittest discover -s tests
+      - name: Fetch (and save when enabled)
+        env:
+          SUPABASE_EMAIL: ${{ secrets.SUPABASE_EMAIL }}
+          SUPABASE_PASSWORD: ${{ secrets.SUPABASE_PASSWORD }}
+          MODE: ${{ (inputs.gem || github.event_name == 'schedule') && 'gem' || 'vis' }}
+        run: python3 scripts/rema_priser.py "$MODE"
