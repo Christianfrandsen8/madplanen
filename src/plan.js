@@ -89,7 +89,10 @@ export function shoppingList(days, data, extras = []) {
         .filter((it) => (it.ing.kategori_id ?? 'ikke-placeret') === k.id)
         .map((it) => {
           const p = priceOf(it.ing, data);
-          return { ...it, kr: it.maengde * p.kr, kilde: p.kilde, tilbud: p.tilbud, vare: p.vare };
+          const buy = buyable(it.maengde, it.ing, data);
+          if (buy) return { ...it, ...buy, kilde: 'rema', vare: buy.pakker.map((x) => x.vare).join(' + ') };
+          const koeb = wholeUnits(it.maengde, it.ing);
+          return { ...it, kr: (koeb ?? it.maengde) * p.kr, kilde: p.kilde, tilbud: p.tilbud, vare: p.vare, koeb };
         })
         .sort((a, b) => a.ing.navn.localeCompare(b.ing.navn, 'da'));
       return { kategori: k, items: list, kr: list.reduce((s, it) => s + it.kr, 0) };
@@ -98,6 +101,75 @@ export function shoppingList(days, data, extras = []) {
   const total = groups.reduce((s, g) => s + g.kr, 0);
   const eksempel = groups.reduce((n, g) => n + g.items.filter((it) => it.kilde !== 'rema').length, 0);
   return { groups, total, count: items.size, eksempel, atHome: [...atHome.values()], unconverted, extras };
+}
+
+/**
+ * What to buy for `need` (in the ingredient's basisenhed): whole REMA packages when the ingredient
+ * is linked to products (data.priser[id].pakker), the cheapest combination that covers the need,
+ * priced as bought. Null when no package is known (then the list rounds counted items up itself).
+ */
+export function buyable(need, ing, data) {
+  const all = (data.priser?.[ing.id]?.pakker ?? []).filter((p) => p.basis > 0 && p.kr >= 0);
+  if (!all.length || !(need > 0)) return null;
+  const preferred = all.filter((p) => p.foretrukken);
+  // At most 4 products, the cheapest per unit, so the search below stays small.
+  const opts = (preferred.length ? preferred : all)
+    .slice().sort((a, b) => a.kr / a.basis - b.kr / b.basis).slice(0, 4);
+  const eps = 1e-9;
+  let best = null;
+  const counts = opts.map(() => 0);
+  const walk = (i, have, kr) => {
+    if (have >= need - eps) {
+      const n = counts.reduce((s, c) => s + c, 0);
+      // Cheapest; then least left over; then fewest packages.
+      if (!best || kr < best.kr - eps || (Math.abs(kr - best.kr) <= eps
+        && (have < best.have - eps || (Math.abs(have - best.have) <= eps && n < best.n)))) {
+        best = { kr, have, n, counts: counts.slice() };
+      }
+      return;
+    }
+    if (i === opts.length) return;
+    const max = Math.ceil((need - have) / opts[i].basis - eps);
+    for (let c = 0; c <= max; c += 1) {
+      counts[i] = c;
+      walk(i + 1, have + c * opts[i].basis, kr + c * opts[i].kr);
+    }
+    counts[i] = 0;
+  };
+  walk(0, 0, 0);
+  if (!best) return null;
+  const pakker = opts
+    .map((p, i) => ({ ...p, antal: best.counts[i] }))
+    .filter((p) => p.antal)
+    .sort((a, b) => b.basis - a.basis);
+  return { kr: best.kr, koebt: best.have, tilbud: pakker.some((p) => p.tilbud), pakker };
+}
+
+/** Counted items without a known package are bought whole: ¾ agurk = 1 stk. */
+export function wholeUnits(need, ing) {
+  return ing.basisenhed === 'stk' ? Math.max(1, Math.ceil(need - 1e-9)) : null;
+}
+
+/** What to buy as text: 2 stk, 1 × 1 kg, 1 × 650 g + 1 × 450 g. */
+export function formatBuy(it) {
+  if (it.pakker) {
+    return it.pakker.map((p) => {
+      // One package = one of the ingredient's own unit (agurk, a dåse, a bundt) reads as a count;
+      // so does a product sold as 1 stk (a head of garlic for its fed).
+      if (p.basis === 1 && it.ing.basisenhed === 'stk') return `${p.antal} ${it.ing.enhedsnavn ?? 'stk'}`;
+      if (p.enhed === 'stk' && Number(p.maengde) === 1) return `${p.antal} stk`;
+      return `${p.antal} × ${p.maengde ? formatSize(Number(p.maengde), p.enhed) : formatAmount(p.basis, it.ing)}`;
+    }).join(' + ');
+  }
+  if (it.koeb != null) return `${it.koeb} ${it.ing.enhedsnavn ?? 'stk'}`;
+  return formatAmount(it.maengde, it.ing);
+}
+
+function formatSize(q, enhed) {
+  if (enhed === 'stk') return `${q} stk`;
+  if (q >= 1000) return `${decimal(q / 1000, 2)} ${enhed === 'g' ? 'kg' : 'l'}`;
+  if (enhed === 'ml' && q >= 100) return `${decimal(q / 100, 1)} dl`;
+  return `${q} ${enhed}`;
 }
 
 /** Danish amount text in the ingredient's own unit: 4 stk, 1½ bundt, 650 g, 1,2 kg, 4 dl. */
