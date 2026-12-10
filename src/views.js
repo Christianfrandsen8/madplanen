@@ -34,7 +34,10 @@ function listChip(on, args) {
 export function budgetSummary(week, state, data) {
   const list = shoppingList(week.dage, data);
   const left = state.budget - list.total;
-  return { planned: list.total, left, pct: Math.min(100, state.budget ? (list.total / state.budget) * 100 : 0) };
+  return {
+    planned: list.total, left, approx: list.eksempel > 0,
+    pct: Math.min(100, state.budget ? (list.total / state.budget) * 100 : 0),
+  };
 }
 
 export function ugeView(ctx) {
@@ -77,7 +80,7 @@ export function ugeView(ctx) {
     <section class="card kpis">
       <div class="kpi-row">
         <div><span class="eyebrow">Budget</span><strong class="num">${kr(state.budget)}</strong></div>
-        <div><span class="eyebrow">Indkøb</span><strong class="num">${kr(b.planned)}</strong></div>
+        <div><span class="eyebrow">Indkøb</span><strong class="num">${b.approx ? '≈ ' : ''}${kr(b.planned)}</strong></div>
         <div><span class="eyebrow">Tilbage</span><strong class="num ${b.left < 0 ? 'neg' : 'pos'}">${b.left < 0 ? '−' : ''}${kr(Math.abs(b.left))}</strong></div>
       </div>
       <div class="bar"><span class="${b.left < 0 ? 'over' : ''}" style="width:${b.pct}%"></span></div>
@@ -154,6 +157,11 @@ export function retView(ctx) {
     <div class="stack tight">${swaps}</div>`;
 }
 
+function priceTag(it) {
+  if (it.kilde === 'eksempel') return `<small class="num price eks">≈ ${kr(it.kr)}</small>`;
+  return `<small class="num price ${it.tilbud ? 'tilbud' : 'rema'}"${it.vare ? ` title="${esc(it.vare)}"` : ''}>${kr(it.kr)}</small>`;
+}
+
 export function indkoebView(ctx) {
   const { week, monday, data } = ctx;
   const list = shoppingList(week.dage, data);
@@ -162,14 +170,14 @@ export function indkoebView(ctx) {
     + week.ekstra.filter((x) => x.afkrydset).length;
   const groups = list.groups.map((g) => `
     <section class="card list-card">
-      <div class="card-head"><h2>${esc(g.kategori.navn)}</h2><span class="num small">≈ ${kr(g.kr)}</span></div>
+      <div class="card-head"><h2>${esc(g.kategori.navn)}</h2><span class="num small">${g.items.some((it) => it.kilde === 'eksempel') ? '≈ ' : ''}${kr(g.kr)}</span></div>
       ${g.items.map((it) => {
         const isDone = !!done[it.ing.id];
         const parts = it.dele.map((p) => `${DAGE_KORT[p.dag]} ${formatPart(p.maengde, it.ing)}`).join(' + ');
         return `<button type="button" class="item${isDone ? ' done' : ''}" data-action="tick" data-ing="${it.ing.id}" aria-pressed="${isDone}">
           <span class="ring">${icon('check', 13)}</span>
           <span class="grow"><strong>${esc(it.ing.navn)}</strong><small>${parts}</small></span>
-          <span class="right"><strong class="num">${formatAmount(it.maengde, it.ing)}</strong><small class="num">≈ ${kr(it.kr)}</small></span>
+          <span class="right"><strong class="num">${formatAmount(it.maengde, it.ing)}</strong>${priceTag(it)}</span>
         </button>`;
       }).join('')}
     </section>`).join('');
@@ -184,7 +192,9 @@ export function indkoebView(ctx) {
     </section>` : '';
   return `
     <header class="screen-head"><div><h1>Indkøbsliste</h1>
-      <p class="sub">${weekLabel(monday).split(' · ')[0]} · ${list.count + week.ekstra.length} varer · ${nDone} i kurven · ≈ ${kr(list.total)}</p></div></header>
+      <p class="sub">${weekLabel(monday).split(' · ')[0]} · ${list.count + week.ekstra.length} varer · ${nDone} i kurven</p></div>
+      <div class="head-total"><span class="eyebrow">I alt</span><strong class="num">${list.eksempel ? '≈ ' : ''}${kr(list.total)}</strong></div></header>
+    <p class="legend"><span><b class="dot rema"></b>REMA 1000</span><span><b class="dot tilbud"></b>Tilbud</span><span><b class="dot eks"></b>≈ Eksempelpris</span></p>
     <form class="field" data-form="extra">
       ${icon('plus', 16)}<label class="sr-only" for="extraInput">Tilføj vare</label>
       <input id="extraInput" name="tekst" placeholder="Tilføj vare, fx toiletpapir" autocomplete="off">
@@ -248,12 +258,46 @@ export function budgetView(ctx) {
       ${costs.map((c, i) => `<div class="bar-row"><span class="eyebrow">${DAGE_KORT[i]}</span>
         <span class="bar"><span style="width:${(c / max) * 100}%"></span></span>
         <span class="num strong right">${c ? kr(c) : '–'}</span></div>`).join('')}
-      <div class="total-row"><span>Indkøb</span><span class="num">${kr(b.planned)}</span></div>
+      <div class="total-row"><span>Indkøb</span><span class="num">${b.approx ? '≈ ' : ''}${kr(b.planned)}</span></div>
       <div class="total-row light"><span>Tilbage</span><span class="num ${b.left < 0 ? 'neg' : 'pos'}">${b.left < 0 ? '−' : ''}${kr(Math.abs(b.left))}</span></div>
     </section>
     <section class="card settings">
       <div class="setting"><span>Personer som standard</span>${stepper('default-persons', state.standardPersoner, 'personer')}</div>
       <div class="setting"><span>Maks. tid på hverdage</span>${stepper('max-time', `${state.maksTid} min`, 'minutter')}</div>
     </section>
-    <p class="foot">Priser: eksempelpriser indtil REMA 1000-priserne er hentet.</p>`;
+    ${pricesCard(ctx)}`;
+}
+
+const PRICE_STATUS = {
+  henter: 'Henter …',
+  ok: '✓ Forbundet',
+  mangler: 'Ingen priser endnu',
+  fejl: 'Fejl',
+};
+
+function pricesCard(ctx) {
+  const { cloud, data } = ctx;
+  const n = Object.keys(data.priser ?? {}).filter((id) => data.ingredienser[id]).length;
+  const total = Object.values(data.ingredienser).filter((i) => !i.basisvare).length;
+  if (!cloud.user) {
+    return `<section class="card settings">
+      <div class="setting"><span>REMA 1000-priser</span><span class="small">Ikke logget ind</span></div>
+      <form class="login" data-form="login">
+        <label class="sr-only" for="loginEmail">E-mail</label>
+        <input id="loginEmail" name="email" type="email" autocomplete="username" placeholder="E-mail (som i MyMoney)" required>
+        <label class="sr-only" for="loginPassword">Adgangskode</label>
+        <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="Adgangskode" required>
+        ${cloud.fejl ? `<p class="error">${esc(cloud.fejl)}</p>` : ''}
+        <button type="submit" class="btn-primary">Log ind</button>
+      </form>
+    </section>`;
+  }
+  return `<section class="card settings">
+    <div class="setting"><span>REMA 1000-priser</span><span class="small ${cloud.status === 'ok' ? 'pos' : cloud.status === 'fejl' ? 'neg' : ''}">${PRICE_STATUS[cloud.status] ?? ''}</span></div>
+    <div class="setting"><span>Varer med pris</span><span class="num">${n} af ${total}</span></div>
+    ${cloud.fejl ? `<p class="error">${esc(cloud.fejl)}</p>` : ''}
+    <div class="setting"><span class="small">${esc(cloud.user.email)}</span>
+      <span class="row"><button type="button" class="pill-btn" data-action="reload-prices">Hent igen</button>
+      <button type="button" class="pill-btn" data-action="logout">Log ud</button></span></div>
+  </section>`;
 }

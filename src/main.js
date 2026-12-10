@@ -4,7 +4,14 @@ import { mondayOf, addDays, suggestWeek } from './plan.js';
 import { load, save, weekOf, emptyDay } from './store.js';
 import { ugeView, retView, indkoebView, opskrifterView, budgetView } from './views.js';
 
-const data = { kategorier: KATEGORIER, enheder: ENHEDER, ingredienser: INGREDIENSER, opskrifter: OPSKRIFTER };
+const PRICES_KEY = 'madplanen-priser';
+const data = {
+  kategorier: KATEGORIER, enheder: ENHEDER, ingredienser: INGREDIENSER, opskrifter: OPSKRIFTER,
+  // Last prices fetched, so the list is priced offline too.
+  priser: JSON.parse(localStorage.getItem(PRICES_KEY) || '{}'),
+};
+// Sign-in and price status, shown on the Budget tab.
+const cloud = { user: null, status: null, fejl: '' };
 const state = load();
 const ui = { screen: 'uge', monday: mondayOf(new Date()), sel: 0, query: '', tag: 'Alle' };
 
@@ -25,7 +32,7 @@ function week() {
 
 function render({ keepScroll = false } = {}) {
   const top = main.scrollTop;
-  const ctx = { state, week: week(), monday: ui.monday, data, sel: ui.sel, query: ui.query, tag: ui.tag };
+  const ctx = { state, week: week(), monday: ui.monday, data, sel: ui.sel, query: ui.query, tag: ui.tag, cloud };
   main.innerHTML = VIEWS[ui.screen](ctx);
   main.scrollTop = keepScroll ? top : 0;
   const tab = TAB_OF[ui.screen] ?? ui.screen;
@@ -91,6 +98,13 @@ const ACTIONS = {
   tag: (el) => { ui.tag = el.dataset.tag; render({ keepScroll: true }); },
   budget: (el) => { state.budget = Math.max(0, state.budget + Number(el.dataset.delta)); commit(); },
   'default-persons': (el) => { state.standardPersoner = clamp(state.standardPersoner + Number(el.dataset.delta), 1, 20); commit(); },
+  'reload-prices': () => refreshPrices(),
+  logout: async () => {
+    const c = await import('./cloud.js');
+    await c.signOut().catch(() => {});
+    Object.assign(cloud, { user: null, status: null, fejl: '' });
+    render({ keepScroll: true });
+  },
   'max-time': (el) => { state.maksTid = clamp(state.maksTid + 15 * Number(el.dataset.delta), 15, 120); commit(); },
 };
 
@@ -100,7 +114,50 @@ document.addEventListener('click', (e) => {
   ACTIONS[el.dataset.action](el);
 });
 
-document.addEventListener('submit', (e) => {
+async function refreshPrices() {
+  if (!cloud.user) return;
+  Object.assign(cloud, { status: 'henter', fejl: '' });
+  render({ keepScroll: true });
+  try {
+    const c = await import('./cloud.js');
+    data.priser = await c.loadPrices();
+    localStorage.setItem(PRICES_KEY, JSON.stringify(data.priser));
+    cloud.status = Object.keys(data.priser).length ? 'ok' : 'mangler';
+  } catch (err) {
+    // The view ingrediens_pris exists only once the recipe and price tables are both in.
+    cloud.status = /ingrediens_pris|schema cache|does not exist/i.test(err.message) ? 'mangler' : 'fejl';
+    cloud.fejl = cloud.status === 'fejl' ? err.message : '';
+  }
+  render({ keepScroll: true });
+}
+
+async function startCloud() {
+  try {
+    const c = await import('./cloud.js');
+    cloud.user = await c.getSessionUser();
+    if (cloud.user) await refreshPrices();
+  } catch {
+    // Offline or the library could not load: keep the last prices.
+  }
+}
+
+document.addEventListener('submit', async (e) => {
+  if (e.target.dataset.form === 'login') {
+    e.preventDefault();
+    const f = e.target.elements;
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    try {
+      const c = await import('./cloud.js');
+      cloud.user = await c.signIn(f.email.value, f.password.value);
+      cloud.fejl = '';
+      await refreshPrices();
+    } catch (err) {
+      cloud.fejl = err.message || 'Kunne ikke logge ind.';
+      render({ keepScroll: true });
+    }
+    return;
+  }
   if (e.target.dataset.form !== 'extra') return;
   e.preventDefault();
   const tekst = e.target.elements.tekst.value.trim();
@@ -130,6 +187,7 @@ document.addEventListener('change', (e) => {
 });
 
 render();
+startCloud();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});

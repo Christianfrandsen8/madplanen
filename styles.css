@@ -193,3 +193,20 @@ small { display: block; font-size: 12px; color: var(--ink-2); }
 .tab-icon svg { width: 22px; height: 22px; stroke-width: 1.8; }
 .tabbar [aria-current='page'] { color: var(--ink); }
 .tabbar [aria-current='page'] .tab-icon { background: var(--brown-soft); }
+
+/* Prices */
+.head-total { text-align: right; }
+.head-total strong { display: block; font-size: 22px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -6px 0 12px; font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+.dot.rema { background: var(--ink); }
+.dot.tilbud { background: #b8642a; }
+.dot.eks { background: var(--line-strong); }
+.price.rema { color: var(--ink); font-weight: 600; }
+.price.tilbud { color: #9a5220; font-weight: 700; }
+.price.eks { color: var(--ink-3); }
+.login { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 12px; }
+.login input { height: 46px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); font-size: 16px; }
+.login .btn-primary { margin-top: 4px; }
+.error { margin: 0 0 8px; color: var(--neg); font-size: 13px; }

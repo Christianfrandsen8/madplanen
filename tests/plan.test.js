@@ -109,3 +109,20 @@ test('every example ingredient line has an ingredient and a known unit', () => {
     }
   }
 });
+
+test('REMA prices from Supabase replace example prices; the rest stay ≈', async () => {
+  const { pricesById } = await import('../src/cloud.js');
+  const priser = pricesById([
+    { ingrediens_id: 'agurk', vare_navn: 'Agurk', kaede: 'rema', kr_pr_basis: '6', normal_kr_pr_basis: '10', tilbudspris: '6' },
+    { ingrediens_id: 'laks', vare_navn: 'Laks', kaede: 'rema', kr_pr_basis: null },
+  ]);
+  const withPrices = { ...data, priser };
+  const days = [day('kyllingesalat', 4), empty(), day('frikadeller', 4), empty(), empty(), empty(), empty()];
+  const list = shoppingList(days, withPrices);
+  const agurk = list.groups.flatMap((g) => g.items).find((it) => it.ing.id === 'agurk');
+  assert.equal(agurk.kr, 24);
+  assert.equal(agurk.kilde, 'rema');
+  assert.equal(agurk.tilbud, true);
+  assert.ok(list.eksempel > 0);
+  assert.equal(priser.laks, undefined);
+});

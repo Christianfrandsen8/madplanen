@@ -28,6 +28,16 @@ export function isOnList(day, ing) {
   return o === undefined ? !ing.basisvare : !o;
 }
 
+/**
+ * kr per basisenhed: the REMA 1000 price from Supabase (data.priser, view ingrediens_pris) when the
+ * ingredient is linked to a product, else the example price.
+ */
+export function priceOf(ing, data) {
+  const p = data.priser?.[ing.id];
+  if (p) return { kr: p.kr, kilde: 'rema', tilbud: p.tilbud, vare: p.vare };
+  return { kr: ing.pris ?? 0, kilde: 'eksempel', tilbud: false, vare: null };
+}
+
 /** Cost of a recipe for `personer` (basisvarer not counted). */
 export function recipeCost(recipe, personer, data) {
   let kr = 0;
@@ -35,7 +45,7 @@ export function recipeCost(recipe, personer, data) {
     const ing = data.ingredienser[line.ingrediens_id];
     if (!ing || ing.basisvare) continue;
     const q = toBase(line, recipe, personer, ing, data.enheder);
-    if (q != null) kr += q * (ing.pris ?? 0);
+    if (q != null) kr += q * priceOf(ing, data).kr;
   }
   return kr;
 }
@@ -74,13 +84,17 @@ export function shoppingList(days, data, extras = []) {
     .map((k) => {
       const list = [...items.values()]
         .filter((it) => (it.ing.kategori_id ?? 'ikke-placeret') === k.id)
-        .map((it) => ({ ...it, kr: it.maengde * (it.ing.pris ?? 0) }))
+        .map((it) => {
+          const p = priceOf(it.ing, data);
+          return { ...it, kr: it.maengde * p.kr, kilde: p.kilde, tilbud: p.tilbud, vare: p.vare };
+        })
         .sort((a, b) => a.ing.navn.localeCompare(b.ing.navn, 'da'));
       return { kategori: k, items: list, kr: list.reduce((s, it) => s + it.kr, 0) };
     })
     .filter((g) => g.items.length);
   const total = groups.reduce((s, g) => s + g.kr, 0);
-  return { groups, total, count: items.size, atHome: [...atHome.values()], unconverted, extras };
+  const eksempel = groups.reduce((n, g) => n + g.items.filter((it) => it.kilde === 'eksempel').length, 0);
+  return { groups, total, count: items.size, eksempel, atHome: [...atHome.values()], unconverted, extras };
 }
 
 /** Danish amount text in the ingredient's own unit: 4 stk, 1½ bundt, 650 g, 1,2 kg, 4 dl. */
