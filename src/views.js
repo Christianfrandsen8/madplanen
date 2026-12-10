@@ -109,9 +109,10 @@ export function retView(ctx) {
   const used = new Set(week.dage.map((d) => d.opskrift));
   const cur = r ? recipeCost(r, day.personer, data) : 0;
   const swaps = data.opskrifter
-    .filter((o) => o.id !== day.opskrift)
+    .filter((o) => o.id !== day.opskrift && (o.forslag !== false || o.egen))
     .map((o) => ({ o, k: recipeCost(o, day.personer, data) }))
     .sort((x, y) => x.k - y.k)
+    .slice(0, 30)
     .map(({ o, k }) => {
       const diff = k - cur;
       return `<button type="button" class="swap" data-action="pick" ${a} data-recipe="${o.id}">
@@ -126,7 +127,7 @@ export function retView(ctx) {
   const cost = recipeCost(r, day.personer, data);
   const ings = r.ingredienser.map((line) => {
     const ing = data.ingredienser[line.ingrediens_id];
-    if (!ing) return '';
+    if (!ing) return `<div class="ing off"><span class="grow">${esc(line.tekst ?? '')}</span></div>`;
     const q = toBase(line, r, day.personer, ing, data.enheder);
     const on = isOnList(day, ing);
     return `<div class="ing${on ? '' : ' off'}">
@@ -158,6 +159,7 @@ export function retView(ctx) {
 }
 
 function priceTag(it) {
+  if (it.kilde === 'ingen') return '<small class="num price eks">≈ –</small>';
   if (it.kilde === 'eksempel') return `<small class="num price eks">≈ ${kr(it.kr)}</small>`;
   return `<small class="num price ${it.tilbud ? 'tilbud' : 'rema'}"${it.vare ? ` title="${esc(it.vare)}"` : ''}>${kr(it.kr)}</small>`;
 }
@@ -205,32 +207,75 @@ export function indkoebView(ctx) {
     ${list.unconverted.length ? `<section class="soft"><span class="eyebrow">Kunne ikke lægges sammen</span><p>${list.unconverted.map((u) => `${esc(u.tekst)} (${DAGE_KORT[u.dag]})`).join(', ')}</p></section>` : ''}`;
 }
 
+const SHOWN = 40;
+
+// The day picker under a recipe: every day of the week shown on Uge, its dish named when taken.
+function dayPicker(r, week, monday, data) {
+  const days = week.dage.map((d, i) => {
+    const cur = recipeOf(d, data);
+    return `<button type="button" class="daypick${cur ? ' taken' : ''}" data-action="add" data-recipe="${esc(r.id)}" data-day="${i}">
+      <strong>${dayLabel(monday, i)}</strong><small>${cur ? esc(cur.titel) : 'Ledig'}</small></button>`;
+  }).join('');
+  return `<div class="picker">
+    <div class="picker-head">
+      <button type="button" class="round small" data-action="week" data-delta="-1" aria-label="Forrige uge">${icon('left', 14)}</button>
+      <span class="eyebrow">${weekLabel(monday)}</span>
+      <button type="button" class="round small" data-action="week" data-delta="1" aria-label="Næste uge">${icon('right', 14)}</button>
+    </div>
+    <div class="daypicks">${days}</div>
+  </div>`;
+}
+
 export function opskrifterView(ctx) {
-  const { week, data, query, tag } = ctx;
-  const tags = ['Alle', ...new Set(data.opskrifter.flatMap((r) => r.tags))];
-  const free = week.dage.findIndex((d) => !d.opskrift);
-  const used = new Set(week.dage.map((d) => d.opskrift));
+  const { week, monday, data, query, tag, ui } = ctx;
+  // The most used tags only: the crawled recipes bring hundreds.
+  const count = new Map();
+  for (const r of data.opskrifter) for (const t of r.tags) count.set(t, (count.get(t) ?? 0) + 1);
+  const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([t]) => t);
+  const tags = ['Alle', ...new Set([...(count.has('Egen') ? ['Egen'] : []), ...top, ...(tag !== 'Alle' ? [tag] : [])])];
+  const dayOf = new Map(week.dage.map((d, i) => [d.opskrift, i]));
   const q = (query || '').trim().toLowerCase();
-  const rows = data.opskrifter
+  const hits = data.opskrifter
     .filter((r) => (tag === 'Alle' || r.tags.includes(tag)) && (!q || r.titel.toLowerCase().includes(q)))
-    .map((r) => {
-      const inWeek = used.has(r.id);
-      const btn = inWeek
-        ? '<span class="pill good">I ugen</span>'
-        : free >= 0
-          ? `<button type="button" class="pill-btn" data-action="add" data-recipe="${r.id}" data-day="${free}">+ ${DAGE_KORT[free]}</button>`
-          : '';
-      return `<article class="card recipe">
-        <div class="grow"><span class="serif">${esc(r.titel)}</span>
-        <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.join(', '))} · ${kr(recipeCost(r, 1, data))}/pers.</small></div>${btn}
-      </article>`;
-    }).join('');
+    .sort((a, b) => (b.egen === true) - (a.egen === true) || a.titel.localeCompare(b.titel, 'da'));
+  const rows = hits.slice(0, SHOWN).map((r) => {
+    const open = ui?.pickFor === r.id;
+    const inWeek = dayOf.has(r.id);
+    const btn = `<button type="button" class="pill-btn${open ? ' on' : ''}" data-action="choose-day" data-recipe="${esc(r.id)}" aria-expanded="${open}">${inWeek ? `${icon('check', 14)} ${DAGE_KORT[dayOf.get(r.id)]}` : '+ Dag'}</button>`;
+    return `<article class="card recipe${open ? ' open' : ''}">
+      <div class="recipe-row"><div class="grow"><span class="serif">${esc(r.titel)}</span>
+      <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.slice(0, 2).join(', '))} · ${kr(recipeCost(r, 1, data))}/pers.</small></div>${btn}</div>
+      ${open ? dayPicker(r, week, monday, data) : ''}
+    </article>`;
+  }).join('');
   return `
-    <header class="screen-head"><div><h1>Opskrifter</h1><p class="sub">${data.opskrifter.length} opskrifter</p></div></header>
+    <header class="screen-head"><div><h1>Opskrifter</h1><p class="sub">${data.opskrifter.length} opskrifter</p></div>
+      <button type="button" class="pill-btn" data-action="new-recipe">+ Ny opskrift</button></header>
     <label class="field">${icon('search', 16)}<span class="sr-only">Søg</span>
       <input type="search" data-input="query" value="${esc(query)}" placeholder="Søg i opskrifter" autocomplete="off"></label>
     <div class="chips">${tags.map((t) => `<button type="button" class="chip${t === tag ? ' on' : ''}" data-action="tag" data-tag="${esc(t)}" aria-pressed="${t === tag}">${esc(t)}</button>`).join('')}</div>
-    <div class="stack">${rows || '<p class="empty">Ingen opskrifter matcher.</p>'}</div>`;
+    <div class="stack">${rows || '<p class="empty">Ingen opskrifter matcher.</p>'}</div>
+    ${hits.length > SHOWN ? `<p class="empty">${SHOWN} af ${hits.length} · søg for at finde flere</p>` : ''}`;
+}
+
+export function nyOpskriftView(ctx) {
+  const { ui, cloud } = ctx;
+  const back = `<button type="button" class="back" data-action="go" data-screen="opskrifter">${icon('left')}Opskrifter</button>`;
+  return `${back}
+    <h1>Ny opskrift</h1>
+    <form class="card recipe-form" data-form="recipe">
+      <label><span class="eyebrow">Titel</span><input name="titel" required autocomplete="off" placeholder="Professorens grønne grød"></label>
+      <div class="form-row">
+        <label><span class="eyebrow">Portioner</span><input name="portioner" inputmode="decimal" value="4"></label>
+        <label><span class="eyebrow">Tid (min)</span><input name="tid" inputmode="numeric" placeholder="30"></label>
+      </div>
+      <label><span class="eyebrow">Link (valgfrit)</span><input name="link" type="url" autocomplete="off" placeholder="https://"></label>
+      <label><span class="eyebrow">Ingredienser · én pr. linje</span>
+        <textarea name="linjer" rows="10" placeholder="200 g broccoli&#10;100 g spinat&#10;1 avocado&#10;2 spsk hørfrø"></textarea></label>
+      ${ui?.fejl ? `<p class="error">${esc(ui.fejl)}</p>` : ''}
+      <button type="submit" class="btn-primary">Gem opskrift</button>
+      <p class="small">${cloud?.user ? 'Gemmes i Supabase' : 'Gemmes på telefonen · i Supabase efter log ind'}</p>
+    </form>`;
 }
 
 export function budgetView(ctx) {
@@ -295,6 +340,7 @@ function pricesCard(ctx) {
   return `<section class="card settings">
     <div class="setting"><span>REMA 1000-priser</span><span class="small ${cloud.status === 'ok' ? 'pos' : cloud.status === 'fejl' ? 'neg' : ''}">${PRICE_STATUS[cloud.status] ?? ''}</span></div>
     <div class="setting"><span>Varer med pris</span><span class="num">${n} af ${total}</span></div>
+    ${cloud.opskrifter != null ? `<div class="setting"><span>Opskrifter fra Supabase</span><span class="num">${cloud.opskrifter}</span></div>` : ''}
     ${cloud.fejl ? `<p class="error">${esc(cloud.fejl)}</p>` : ''}
     <div class="setting"><span class="small">${esc(cloud.user.email)}</span>
       <span class="row"><button type="button" class="pill-btn" data-action="reload-prices">Hent igen</button>
