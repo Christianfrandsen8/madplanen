@@ -74,7 +74,7 @@ class CatalogueTest(unittest.TestCase):
 
     def test_summary(self):
         text = r.summary(list(self.varer.values()))
-        self.assertIn("| Mejeri | Mejeri og æg | 2 | 0 | 2 |", text)
+        self.assertIn("| Mejeri | mejeri | 2 | 0 | 2 |", text)
 
 
 if __name__ == "__main__":

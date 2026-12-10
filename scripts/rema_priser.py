@@ -42,20 +42,20 @@ PRODUCT_URL = "https://shop.rema1000.dk/varer/{id}"
 SUPABASE_URL = "https://btsvtxlwgrikkoonewcg.supabase.co"
 SUPABASE_ANON_KEY = "sb_publishable_KCUX_5nXwEKSxrY3rarS3Q_flWpz9e4"
 
-# REMA department -> indkoebskategori.navn (resolved to its id when saving; an unknown name is left
-# empty). Departments not listed (Pleje, Baby, Kiosk, ...) get no aisle.
+# REMA department -> indkoebskategori.id (the recipe tables' stable slugs; an id not in the table
+# is left empty). Departments not listed (Personlig pleje, Baby, Kiosk, ...) get no aisle.
 AFDELING_TIL_KATEGORI = {
-    "frugt & grønt": "Frugt og grønt",
-    "brød & bavinchi": "Brød og bageri",
-    "kød, fisk & fjerkræ": "Kød og fisk",
-    "mejeri": "Mejeri og æg",
-    "ost m.v.": "Mejeri og æg",
-    "køl": "Køl (øvrigt)",
-    "frost": "Frost",
-    "kolonial": "Kolonial (pasta, ris, dåser)",
-    "drikkevarer": "Drikkevarer",
-    "slik": "Snacks og slik",
-    "husholdning": "Husholdning",
+    "frugt & grønt": "frugt-groent",
+    "brød & bavinchi": "broed",
+    "kød, fisk & fjerkræ": "koed-fisk",
+    "mejeri": "mejeri",
+    "ost m.v.": "mejeri",
+    "køl": "koel",
+    "frost": "frost",
+    "kolonial": "kolonial",
+    "drikkevarer": "drikkevarer",
+    "slik": "snacks",
+    "husholdning": "husholdning",
 }
 
 # Package size from the product's "underline", e.g. "500 GR. / KLASSE 1", "1 LTR. / ARLA",
@@ -252,7 +252,7 @@ def plan_changes(varer: list[Vare], latest: dict[str, tuple]) -> list[Vare]:
 
 def save(db: Db, varer: list[Vare]) -> dict:
     now = datetime.now(timezone.utc).isoformat()
-    kategorier = {r["navn"].lower(): r["id"] for r in db.select_all("indkoebskategori?select=id,navn")}
+    kategorier = {r["id"] for r in db.select_all("indkoebskategori?select=id")}
 
     rows = []
     for v in varer:
@@ -261,7 +261,7 @@ def save(db: Db, varer: list[Vare]) -> dict:
             "kaede": KAEDE, "kaede_vare_id": v.kaede_vare_id, "ean": v.ean, "navn": v.navn,
             "maerke": (v.underline.split("/", 1)[1].strip() or None) if v.underline and "/" in v.underline else None,
             "kaede_kategori": " / ".join(x for x in (v.afdeling, v.kategori) if x) or None,
-            "kategori_id": kategorier.get(aisle.lower()) if aisle else None,
+            "kategori_id": aisle if aisle in kategorier else None,
             "maengde": v.maengde, "enhed": v.enhed,
             "url": PRODUCT_URL.format(id=v.kaede_vare_id), "billede_url": v.billede_url,
             "aktiv": True, "sidst_set": now,
