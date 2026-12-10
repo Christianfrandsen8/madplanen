@@ -10,6 +10,8 @@ name: REMA 1000 prices
 on:
   schedule:
     - cron: "17 5 * * 1" # Mondays 05:17 UTC; REMA's weekly offers start on Mondays
+  push: # preview only, to check the parser against the live catalogue
+    paths: ["scripts/rema_priser.py", ".github/workflows/rema-priser.yml"]
   workflow_dispatch:
     inputs:
       gem:
