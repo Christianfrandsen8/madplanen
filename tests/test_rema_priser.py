@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import rema_priser as r  # noqa: E402
 
-CATALOGUE = {"data": {"departments": [
+CATALOGUE = {"data": {"name": "Rema1000 DK", "departments": [
     {"id": 20, "name": "Frugt & grønt", "categories": [
         {"id": 1, "name": "Grøntsager", "items": [
             {"id": 101, "name": "AGURK", "underline": "1 STK. / KLASSE 1",

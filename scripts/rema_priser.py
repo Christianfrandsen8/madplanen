@@ -83,7 +83,7 @@ def parse_size(text: str | None) -> tuple[Decimal | None, str | None]:
     count, amount, unit = m.groups()
     base, factor = _UNITS[unit.lower()]
     value = Decimal(amount.replace(",", ".")) * factor * (int(count) if count else 1)
-    return value.normalize(), base
+    return (value.quantize(Decimal(1)) if value == value.to_integral() else value.normalize()), base
 
 
 def _kr(value) -> Decimal | None:
@@ -166,7 +166,10 @@ def walk_catalogue(node, names=()):
     if not isinstance(node, dict):
         return
     if "pricing" in node and "id" in node:
-        yield node, (names[0] if names else None), (names[-1] if len(names) > 1 else None)
+        # The outermost name is the store ("Rema1000 DK"); then department, then category.
+        afd = names[-2] if len(names) >= 2 else (names[-1] if names else None)
+        kat = names[-1] if len(names) >= 2 else None
+        yield node, afd, kat
         return
     name = node.get("name")
     inner = names + (str(name),) if isinstance(name, str) and name else names
@@ -315,6 +318,13 @@ def main(argv=None) -> int:
         print("Fandt ingen varer i REMA 1000's katalog: formatet har måske ændret sig.", file=sys.stderr)
         return 1
 
+    if os.environ.get("REMA_FELTER"):
+        for p, afd, kat in walk_catalogue(data):
+            if (p.get("pricing") or {}).get("is_on_discount"):
+                print(json.dumps(p, ensure_ascii=False)[:3000])
+                break
+        top = data if isinstance(data, dict) else {}
+        print("TOP KEYS", list(top.keys())[:20])
     text = summary(varer)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
