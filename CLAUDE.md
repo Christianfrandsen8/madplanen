@@ -24,7 +24,10 @@ family as MyMoney (`christianfrandsen8/create-a-repository-on-github-mymoney`).
 | `src/cloud.js`, `src/config.js`, `lib/supabase-js.mjs` | Supabase (the MyMoney project, same publishable key and the same auth storage key, so a MyMoney login on github.io signs in here too): sign-in from the Budget tab, and `loadPrices` from the view `ingrediens_pris` (kr per basisenhed, REMA 1000), kept in localStorage `madplanen-priser` for offline. `lib/supabase-js.mjs` is copied from MyMoney |
 | `src/store.js` | State in localStorage (`madplanen-v1`): `budget`, `standardPersoner`, `maksTid`, and per week (its Monday) seven days `{ opskrift, personer, indkoeb, udeladt }`, ticked items and extra items |
 | `src/eksempel.js` | Example aisles, units, ingredients with example prices (kr per basisenhed) and 13 own recipes, in the shape of the Supabase tables. Replaced by Supabase reads once the tables exist |
-| `tests/` | `node --test` |
+| `supabase/opskrifter.sql` | Tables `indkoebskategori` (aisles, shared with the prices), `enhed`, `ingrediens`, `opskrift`, `opskrift_ingrediens` (maengde for the recipe's own `portioner`), `madplan`, `madplan_udeladt`, `indkoebsliste_ekstra`; view `indkoebsliste`. Run before or after `priser.sql` (re-run `priser.sql` after it) |
+| `scripts/opskrifter.py`, `scripts/ingredienser.py` | Recipe crawler for valdemarsro.dk (Christian chose a full crawl, 2026-12-10): obeys robots.txt, ≥ 3 s between pages, reads the page's schema.org microdata (JSON-LD as fallback), keeps facts only: no method text, no photos (links only). `hent` → JSON lines, `vis` summary, `sql` → SQL files, `gem` runs them via the Management API. `ingredienser.py`: names → `ingrediens` ids (`SEED` mirrors `src/eksempel.js`, `ALIASES`, `normalize`) and aisles (`AISLE_RULES`, a first guess; rows are inserted with `on conflict do nothing`, so fixes in the database stay) |
+| `.github/workflows/opskrifter.yml` | "Hent opskrifter": run by hand (that is the go), crawls and saves; "Kun nye" skips saved recipes |
+| `tests/` | `node --test`; `python3 -m unittest discover -s tests -p "test_*.py"` |
 
 ## Rules
 
