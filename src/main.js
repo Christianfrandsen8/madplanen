@@ -2,21 +2,33 @@
 import { KATEGORIER, ENHEDER, INGREDIENSER, OPSKRIFTER } from './eksempel.js';
 import { mondayOf, addDays, suggestWeek } from './plan.js';
 import { load, save, weekOf, emptyDay } from './store.js';
-import { ugeView, retView, indkoebView, opskrifterView, budgetView } from './views.js';
+import { mergeData, ownRecipe } from './opskrift.js';
+import { ugeView, retView, indkoebView, opskrifterView, nyOpskriftView, budgetView } from './views.js';
 
 const PRICES_KEY = 'madplanen-priser';
+const RECIPES_KEY = 'madplanen-opskrifter';
+const BASE = { kategorier: KATEGORIER, enheder: ENHEDER, ingredienser: INGREDIENSER, opskrifter: OPSKRIFTER };
+const readJson = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+// Last recipes read from Supabase, so they are there offline and before sign-in.
+let db = readJson(RECIPES_KEY, null);
 const data = {
-  kategorier: KATEGORIER, enheder: ENHEDER, ingredienser: INGREDIENSER, opskrifter: OPSKRIFTER,
+  ...BASE,
   // Last prices fetched, so the list is priced offline too.
-  priser: JSON.parse(localStorage.getItem(PRICES_KEY) || '{}'),
+  priser: readJson(PRICES_KEY, {}),
 };
-// Sign-in and price status, shown on the Budget tab.
-const cloud = { user: null, status: null, fejl: '' };
+// Sign-in, price and recipe status, shown on the Budget tab.
+const cloud = { user: null, status: null, fejl: '', opskrifter: null };
 const state = load();
-const ui = { screen: 'uge', monday: mondayOf(new Date()), sel: 0, query: '', tag: 'Alle' };
+state.egne ??= { opskrifter: [], ingredienser: {} };
+const ui = { screen: 'uge', monday: mondayOf(new Date()), sel: 0, query: '', tag: 'Alle', pickFor: null, fejl: '' };
 
-const VIEWS = { uge: ugeView, ret: retView, indkoeb: indkoebView, opskrifter: opskrifterView, budget: budgetView };
-const TAB_OF = { ret: 'uge' };
+function rebuild() {
+  Object.assign(data, mergeData(BASE, db, state.egne));
+}
+rebuild();
+
+const VIEWS = { uge: ugeView, ret: retView, indkoeb: indkoebView, opskrifter: opskrifterView, ny: nyOpskriftView, budget: budgetView };
+const TAB_OF = { ret: 'uge', ny: 'opskrifter' };
 const main = document.getElementById('main');
 
 function week() {
@@ -32,7 +44,7 @@ function week() {
 
 function render({ keepScroll = false } = {}) {
   const top = main.scrollTop;
-  const ctx = { state, week: week(), monday: ui.monday, data, sel: ui.sel, query: ui.query, tag: ui.tag, cloud };
+  const ctx = { state, week: week(), monday: ui.monday, data, sel: ui.sel, query: ui.query, tag: ui.tag, cloud, ui };
   main.innerHTML = VIEWS[ui.screen](ctx);
   main.scrollTop = keepScroll ? top : 0;
   const tab = TAB_OF[ui.screen] ?? ui.screen;
@@ -83,8 +95,12 @@ const ACTIONS = {
   add: (el) => {
     const d = week().dage[el.dataset.day];
     Object.assign(d, { opskrift: el.dataset.recipe, indkoeb: true, udeladt: {} });
+    ui.pickFor = null;
     commit();
   },
+  // Opens the day picker under a recipe on the Opskrifter tab (any day of the week shown).
+  'choose-day': (el) => { ui.pickFor = ui.pickFor === el.dataset.recipe ? null : el.dataset.recipe; render({ keepScroll: true }); },
+  'new-recipe': () => { ui.fejl = ''; ui.screen = 'ny'; render(); },
   suggest: () => {
     const w = week();
     const anyEmpty = w.dage.some((d) => !d.opskrift);
@@ -98,7 +114,7 @@ const ACTIONS = {
   tag: (el) => { ui.tag = el.dataset.tag; render({ keepScroll: true }); },
   budget: (el) => { state.budget = Math.max(0, state.budget + Number(el.dataset.delta)); commit(); },
   'default-persons': (el) => { state.standardPersoner = clamp(state.standardPersoner + Number(el.dataset.delta), 1, 20); commit(); },
-  'reload-prices': () => refreshPrices(),
+  'reload-prices': async () => { await refreshPrices(); await refreshRecipes(); },
   logout: async () => {
     const c = await import('./cloud.js');
     await c.signOut().catch(() => {});
@@ -131,11 +147,58 @@ async function refreshPrices() {
   render({ keepScroll: true });
 }
 
+async function refreshRecipes() {
+  if (!cloud.user) return;
+  try {
+    const c = await import('./cloud.js');
+    // Own recipes typed on this phone go to Supabase first (again, if an earlier save failed).
+    for (const r of state.egne.opskrifter) {
+      const nye = Object.fromEntries(r.ingredienser
+        .filter((l) => state.egne.ingredienser[l.ingrediens_id])
+        .map((l) => [l.ingrediens_id, state.egne.ingredienser[l.ingrediens_id]]));
+      await c.saveOwnRecipe(r, nye).catch(() => {});
+    }
+    db = await c.loadRecipes();
+    cloud.opskrifter = db.opskrifter.length;
+    // Own recipes now in Supabase need no local copy.
+    const saved = new Set(db.opskrifter.map((r) => r.id));
+    state.egne.opskrifter = state.egne.opskrifter.filter((r) => !saved.has(r.id));
+    save(state);
+    try { localStorage.setItem(RECIPES_KEY, JSON.stringify(db)); } catch { /* too big to keep offline */ }
+    rebuild();
+  } catch (err) {
+    // The tables come with supabase/opskrifter.sql; until then the example recipes are used.
+    cloud.opskrifter = null;
+  }
+  render({ keepScroll: true });
+}
+
+async function saveRecipe(form) {
+  const f = form.elements;
+  const id = crypto.randomUUID();
+  const { recipe, nye } = ownRecipe({
+    id, titel: f.titel.value, portioner: f.portioner.value, tid_min: f.tid.value, kilde_url: f.link.value.trim(), linjer: f.linjer.value,
+  }, data);
+  if (!recipe.titel || !recipe.ingredienser.length) {
+    ui.fejl = 'Skriv en titel og mindst én ingrediens.';
+    render({ keepScroll: true });
+    return;
+  }
+  // Kept on the phone first, so nothing is lost offline; Supabase too when signed in.
+  state.egne.opskrifter.push(recipe);
+  Object.assign(state.egne.ingredienser, nye);
+  save(state);
+  rebuild();
+  refreshRecipes();
+  Object.assign(ui, { screen: 'opskrifter', query: recipe.titel, tag: 'Alle', pickFor: recipe.id, fejl: '' });
+  render();
+}
+
 async function startCloud() {
   try {
     const c = await import('./cloud.js');
     cloud.user = await c.getSessionUser();
-    if (cloud.user) await refreshPrices();
+    if (cloud.user) { await refreshPrices(); await refreshRecipes(); }
   } catch {
     // Offline or the library could not load: keep the last prices.
   }
@@ -152,10 +215,16 @@ document.addEventListener('submit', async (e) => {
       cloud.user = await c.signIn(f.email.value, f.password.value);
       cloud.fejl = '';
       await refreshPrices();
+      await refreshRecipes();
     } catch (err) {
       cloud.fejl = err.message || 'Kunne ikke logge ind.';
       render({ keepScroll: true });
     }
+    return;
+  }
+  if (e.target.dataset.form === 'recipe') {
+    e.preventDefault();
+    saveRecipe(e.target);
     return;
   }
   if (e.target.dataset.form !== 'extra') return;

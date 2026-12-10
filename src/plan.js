@@ -35,7 +35,9 @@ export function isOnList(day, ing) {
 export function priceOf(ing, data) {
   const p = data.priser?.[ing.id];
   if (p) return { kr: p.kr, kilde: 'rema', tilbud: p.tilbud, vare: p.vare };
-  return { kr: ing.pris ?? 0, kilde: 'eksempel', tilbud: false, vare: null };
+  // An ingredient from Supabase with neither a REMA link nor an example price counts as 0 kr, ≈.
+  if (ing.pris == null) return { kr: 0, kilde: 'ingen', tilbud: false, vare: null };
+  return { kr: ing.pris, kilde: 'eksempel', tilbud: false, vare: null };
 }
 
 /** Cost of a recipe for `personer` (basisvarer not counted). */
@@ -43,7 +45,7 @@ export function recipeCost(recipe, personer, data) {
   let kr = 0;
   for (const line of recipe.ingredienser) {
     const ing = data.ingredienser[line.ingrediens_id];
-    if (!ing || ing.basisvare) continue;
+    if (!ing || ing.basisvare || line.valgfri) continue;
     const q = toBase(line, recipe, personer, ing, data.enheder);
     if (q != null) kr += q * priceOf(ing, data).kr;
   }
@@ -68,6 +70,7 @@ export function shoppingList(days, data, extras = []) {
     const recipe = recipeOf(day, data);
     if (!recipe || !day.indkoeb) return;
     for (const line of recipe.ingredienser) {
+      if (line.valgfri) continue;
       const ing = data.ingredienser[line.ingrediens_id];
       if (!ing) { unconverted.push({ tekst: line.tekst ?? line.ingrediens_id, dag: d }); continue; }
       if (!isOnList(day, ing)) { atHome.set(ing.id, ing.navn); continue; }
@@ -96,7 +99,7 @@ export function shoppingList(days, data, extras = []) {
     })
     .filter((g) => g.items.length);
   const total = groups.reduce((s, g) => s + g.kr, 0);
-  const eksempel = groups.reduce((n, g) => n + g.items.filter((it) => it.kilde === 'eksempel').length, 0);
+  const eksempel = groups.reduce((n, g) => n + g.items.filter((it) => it.kilde !== 'rema').length, 0);
   return { groups, total, count: items.size, eksempel, atHome: [...atHome.values()], unconverted, extras };
 }
 
@@ -245,12 +248,14 @@ export function suggestWeek(days, data, { budget, maksTid = 45, random = Math.ra
   const used = new Set(out.filter((d) => d.laast && d.opskrift).map((d) => d.opskrift));
   const free = out.map((d, i) => i).filter((i) => !out[i].laast);
   let spent = out.reduce((s, d) => (d.laast ? s + dayCost(d, data) : s), 0);
+  // Only dinners are suggested (see recipeFromRow); any recipe can be put on a day by hand.
+  const dinners = data.opskrifter.filter((r) => r.forslag !== false);
   free.forEach((i, n) => {
     const day = out[i];
     const left = free.length - n;
     const room = (budget - spent) / left;
-    const pool = data.opskrifter.filter((r) => !used.has(r.id) && (i >= 5 || (r.tid_min ?? 0) <= maksTid));
-    const cands = pool.length ? pool : data.opskrifter.filter((r) => !used.has(r.id));
+    const pool = dinners.filter((r) => !used.has(r.id) && (i >= 5 || (r.tid_min ?? 0) <= maksTid));
+    const cands = pool.length ? pool : dinners.filter((r) => !used.has(r.id));
     if (!cands.length) return;
     const priced = cands.map((r) => ({ r, kr: recipeCost(r, day.personer, data) }));
     const fit = priced.filter((p) => p.kr <= room);
