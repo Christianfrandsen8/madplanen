@@ -3,7 +3,7 @@
 # Run is the go for writing. "Kun nye" skips recipes already saved, so a later run only adds new ones.
 # The crawler obeys robots.txt and waits at least 3 s between pages; a full run takes about 2½ hours.
 #
-# Needs the repository secret SUPABASE_ACCESS_TOKEN (see supabase-sql.yml).
+# Signs in as a household member: repository secrets SUPABASE_EMAIL and SUPABASE_PASSWORD.
 name: Hent opskrifter
 
 on:
@@ -28,7 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_EMAIL: ${{ secrets.SUPABASE_EMAIL }}
+      SUPABASE_PASSWORD: ${{ secrets.SUPABASE_PASSWORD }}
       MAKS: ${{ inputs.maks }}
       KUN_NYE: ${{ inputs.kun_nye }}
     steps:
@@ -47,5 +48,4 @@ jobs:
         run: |
           set -euo pipefail
           [ -s opskrifter.jsonl ] || { echo "Ingen nye opskrifter"; exit 0; }
-          python3 scripts/opskrifter.py sql opskrifter.jsonl --ud sql
-          python3 scripts/opskrifter.py gem sql/*.sql
+          python3 -u scripts/opskrifter.py gem opskrifter.jsonl

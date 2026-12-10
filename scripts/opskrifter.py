@@ -10,6 +10,10 @@
 
 Only facts are kept: title, portions, time, category, tags, ingredient lines and links to the page
 and its image. The method text and the photos stay on the site.
+    python3 scripts/opskrifter.py gem opskrifter.jsonl
+        Saves the file through the REST API, signed in with SUPABASE_EMAIL / SUPABASE_PASSWORD.
+    python3 scripts/opskrifter.py sql opskrifter.jsonl --ud sql
+        The same as SQL files, for running by hand.
 Writing to Supabase is a separate step, run only after Christian's go.
 """
 from __future__ import annotations
@@ -337,15 +341,16 @@ def main(argv=None):
     h.add_argument("--max", type=int)
     h.add_argument("--ud", type=Path, default=Path("opskrifter.jsonl"))
     h.add_argument("--kun-nye", action="store_true",
-                   help="skip recipes already in Supabase (needs SUPABASE_ACCESS_TOKEN)")
+                   help="skip recipes already in Supabase (SUPABASE_EMAIL, SUPABASE_PASSWORD)")
     v = sub.add_parser("vis")
     v.add_argument("fil", type=Path)
     q = sub.add_parser("sql", help="write the SQL that loads the file into Supabase")
     q.add_argument("fil", type=Path)
     q.add_argument("--ud", type=Path, default=Path("sql"))
     q.add_argument("--pr-fil", type=int, default=200, help="recipes per SQL file")
-    g = sub.add_parser("gem", help="run the SQL files through the Management API (SUPABASE_ACCESS_TOKEN)")
-    g.add_argument("filer", type=Path, nargs="+")
+    g = sub.add_parser("gem", help="save the file in Supabase as a household member "
+                                   "(SUPABASE_EMAIL, SUPABASE_PASSWORD)")
+    g.add_argument("fil", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "hent":
         skip = saved_urls() if a.kun_nye else ()
@@ -356,10 +361,22 @@ def main(argv=None):
         for f in write_sql(a.fil, a.ud, a.pr_fil):
             print(f)
     else:
-        run_sql(a.filer)
+        import ingredienser as ing
+        items, recipes = ing.build(ing.load_jsonl(a.fil))
+        print(json.dumps(ing.save_rest(database(), recipes, items)))
 
 
-PROJECT_REF = "btsvtxlwgrikkoonewcg"
+def database():
+    """Signed in as a household member, like scripts/rema_priser.py."""
+    import os
+    import rema_priser as rp
+    return rp.Db(os.environ.get("SUPABASE_URL", rp.SUPABASE_URL),
+                 os.environ.get("SUPABASE_ANON_KEY", rp.SUPABASE_ANON_KEY),
+                 os.environ["SUPABASE_EMAIL"], os.environ["SUPABASE_PASSWORD"])
+
+
+def saved_urls() -> set[str]:
+    return {r["kilde_url"] for r in database().select_all("opskrift?select=kilde_url&kilde_url=not.is.null")}
 
 
 def write_sql(src: Path, out: Path, per_file: int = 200) -> list[Path]:
@@ -375,28 +392,6 @@ def write_sql(src: Path, out: Path, per_file: int = 200) -> list[Path]:
         f.write_text("begin;\n" + body + "commit;\n", encoding="utf-8")
         files.append(f)
     return files
-
-
-def query(sql: str):
-    import os
-    token = os.environ["SUPABASE_ACCESS_TOKEN"]
-    req = urllib.request.Request(
-        f"https://api.supabase.com/v1/projects/{PROJECT_REF}/database/query",
-        data=json.dumps({"query": sql}).encode(), method="POST",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
-                 "User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return json.loads(r.read() or b"null")
-
-
-def saved_urls() -> set[str]:
-    return {r["kilde_url"] for r in query("select kilde_url from public.opskrift where kilde_url is not null") or []}
-
-
-def run_sql(files) -> None:
-    for f in files:
-        query(Path(f).read_text(encoding="utf-8"))
-        print(f, "ok")
 
 
 if __name__ == "__main__":

@@ -271,3 +271,32 @@ def recipe_sql(r: dict) -> str:
 def load_jsonl(path) -> list[dict]:
     with open(path, encoding="utf-8") as f:
         return [json.loads(l) for l in f if l.strip()]
+
+
+def save_rest(db, recipes: list[dict], items: dict, batch: int = 100, log=print) -> dict:
+    """Save through the REST API as a household member (db = rema_priser.Db).
+    Ingredients: new ids only (fixes made in the database stay). Recipes: upserted on kilde_url,
+    their lines replaced."""
+    rows = [{"id": k, **v} for k, v in items.items()]
+    for i in range(0, len(rows), 500):
+        db.call("POST", "ingrediens?on_conflict=id", rows[i:i + 500], prefer="resolution=ignore-duplicates")
+    saved = 0
+    cols = ("titel", "kilde", "kilde_url", "portioner", "tid_min", "kategorier", "tags", "billede_url", "hentet")
+    for i in range(0, len(recipes), batch):
+        part = recipes[i:i + batch]
+        heads = [{c: (r.get(c) if c != "portioner" else r.get("portioner") or 4) for c in cols} for r in part]
+        for h in heads:
+            h["kategorier"] = h["kategorier"] or []
+            h["tags"] = h["tags"] or []
+        back = db.call("POST", "opskrift?on_conflict=kilde_url&select=id,kilde_url", heads,
+                       prefer="resolution=merge-duplicates,return=representation")
+        ids = {b["kilde_url"]: b["id"] for b in back}
+        db.call("DELETE", "opskrift_ingrediens?opskrift_id=in.(" + ",".join(ids.values()) + ")")
+        lines = [{"opskrift_id": ids[r["kilde_url"]], "ingrediens_id": l["ingrediens_id"], "maengde": l["maengde"],
+                  "enhed": l["enhed"], "tekst": l["tekst"], "note": l.get("note"), "gruppe": l.get("gruppe"),
+                  "valgfri": bool(l.get("valgfri")), "sortering": l["sortering"]}
+                 for r in part for l in r["ingredienser"]]
+        db.call("POST", "opskrift_ingrediens", lines)
+        saved += len(part)
+        log(f"gemt {saved} af {len(recipes)}")
+    return {"opskrifter": saved, "ingredienser": len(rows)}

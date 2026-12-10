@@ -146,3 +146,22 @@ class IngrediensTest(unittest.TestCase):
         self.assertIn("on conflict (kilde_url)", sql)
         self.assertIn("'Kylling i karry'", sql)
         self.assertIn("insert into public.ingrediens", ing.ingrediens_sql(items))
+
+
+class SaveRestTest(unittest.TestCase):
+    def test_calls(self):
+        calls = []
+
+        class FakeDb:
+            def call(self, method, path, body=None, prefer=None):
+                calls.append((method, path.split("?")[0], prefer))
+                if path.startswith("opskrift?"):
+                    return [{"id": f"id{n}", "kilde_url": b["kilde_url"]} for n, b in enumerate(body)]
+
+        r = o.parse_recipe(page(RECIPE), "https://www.valdemarsro.dk/k/")
+        items, recipes = ing.build([r])
+        result = ing.save_rest(FakeDb(), recipes, items, log=lambda *_: None)
+        self.assertEqual(result["opskrifter"], 1)
+        self.assertEqual([c[:2] for c in calls], [("POST", "ingrediens"), ("POST", "opskrift"),
+                                                  ("DELETE", "opskrift_ingrediens"), ("POST", "opskrift_ingrediens")])
+        self.assertEqual(calls[0][2], "resolution=ignore-duplicates")
