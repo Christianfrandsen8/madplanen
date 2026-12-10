@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="da">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#faf6ef" />
+    <meta name="description" content="Madplan for ugen ud fra et budget, med indkøbsliste efter butikkens afdelinger." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Madplanen" />
+    <title>Madplanen</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Figtree:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <main id="main" class="main" aria-live="polite"></main>
+      <nav class="tabbar" aria-label="Sektioner">
+        <button type="button" data-action="go" data-screen="uge">
+          <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg></span>Uge
+        </button>
+        <button type="button" data-action="go" data-screen="indkoeb">
+          <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2l2.5 10h10L20 8H7M9 20h.01M17 20h.01"/></svg></span>Indkøb
+        </button>
+        <button type="button" data-action="go" data-screen="opskrifter">
+          <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/></svg></span>Opskrifter
+        </button>
+        <button type="button" data-action="go" data-screen="budget">
+          <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 16v-5M12 16V6M17 16v-8"/></svg></span>Budget
+        </button>
+      </nav>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
