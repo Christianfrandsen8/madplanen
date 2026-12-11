@@ -168,6 +168,16 @@ small { display: block; font-size: 12px; color: var(--ink-2); }
 .recipe small { display: block; }
 .pill-btn.on { background: var(--sage); border-color: var(--sage); color: #fffdf9; }
 .pill-btn svg { vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2.4; }
+.extras { margin-top: 10px; border-top: 1px solid var(--line-soft); }
+.extra-dish { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
+.extra-dish .grow { min-width: 0; }
+.extra-dish strong { display: block; font-size: 14px; font-weight: 600; }
+.extra-dish .stepper { height: 36px; }
+.extra-dish .stepper button { width: 30px; height: 34px; }
+.extra-dish .stepper span { min-width: 22px; }
+.segs { display: flex; gap: 6px; margin-bottom: 10px; }
+.seg { flex: 1; height: 38px; border-radius: 999px; border: 1px solid var(--line); background: var(--field); font-size: 13px; font-weight: 600; }
+.seg.on { background: var(--ink); border-color: var(--ink); color: #fffdf9; }
 .picker { margin-top: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
 .picker-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .daypicks { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }

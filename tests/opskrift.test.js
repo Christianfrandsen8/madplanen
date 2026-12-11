@@ -81,3 +81,18 @@ test('Supabase rows merge with the example data; example prices stay', () => {
   assert.equal(data.opskrifter.length, OPSKRIFTER.length + 2);
   assert.equal(data.opskrifter.find((o) => o.id === 'u2').forslag, false);
 });
+
+test('an extra dish on a day adds to the list and the day cost, next to the dinner', async () => {
+  const { dayListCost } = await import('../src/plan.js');
+  const { recipe, nye } = ownRecipe({ id: 'g', titel: 'Grød', portioner: 2, linjer: '1 agurk\n100 g spinat' }, base);
+  const data = mergeData(base, null, { opskrifter: [recipe], ingredienser: nye });
+  const days = [{ opskrift: 'kyllingesalat', personer: 4, indkoeb: true, udeladt: {}, ekstra: [{ opskrift: 'g', personer: 2 }] }];
+  const items = Object.fromEntries(shoppingList(days, data).groups.flatMap((g) => g.items).map((it) => [it.ing.id, it]));
+  assert.equal(items.agurk.maengde, 1.5 + 1);
+  assert.deepEqual(items.agurk.dele, [{ dag: 0, maengde: 2.5 }]);
+  assert.equal(items.spinat.maengde, 100);
+  assert.equal(dayListCost(days[0], data), recipeCost(OPSKRIFTER[0], 4, data) + recipeCost(recipe, 2, data));
+  // The extra stays on the list when the dinner is off it.
+  const off = [{ ...days[0], indkoeb: false }];
+  assert.ok(shoppingList(off, data).groups.flatMap((g) => g.items).some((it) => it.ing.id === 'spinat'));
+});
