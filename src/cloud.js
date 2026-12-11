@@ -123,10 +123,26 @@ export async function loadRecipes() {
     all(() => sb.from('enhed').select('kode, navn, type, faktor')),
     all(() => sb.from('ingrediens').select('id, navn, flertal, kategori_id, basisenhed, g_pr_stk, g_pr_ml, synonymer, basisvare').order('id')),
     all(() => sb.from('opskrift')
-      .select('id, titel, kilde, kilde_url, portioner, tid_min, kategorier, tags, opskrift_ingrediens(ingrediens_id, maengde, enhed, tekst, note, valgfri, sortering)')
+      .select('id, titel, kilde, kilde_url, portioner, tid_min, kategorier, tags, billede_url, fremgangsmaade, opskrift_ingrediens(ingrediens_id, maengde, enhed, tekst, note, valgfri, sortering)')
       .order('titel'), 500),
   ]);
   return { kategorier, enheder, ingredienser, opskrifter: opskrifter.map(recipeFromRow) };
+}
+
+const PHOTOS = 'opskrift-billeder';
+
+/**
+ * Uploads an own recipe's photo (a JPEG data URL, already made small on the phone) to the public
+ * bucket opskrift-billeder (supabase/opskrift_billeder.sql) as <recipe id>.jpg and returns its URL.
+ */
+export async function uploadPhoto(id, dataUrl) {
+  const sb = await getClient();
+  const blob = await (await fetch(dataUrl)).blob();
+  const path = `${id}.jpg`;
+  const { error } = await sb.storage.from(PHOTOS).upload(path, blob, { upsert: true, contentType: 'image/jpeg', cacheControl: '31536000' });
+  if (error) throw new Error(error.message);
+  // A new photo for the same recipe gets a new URL, so phones do not show the cached old one.
+  return `${sb.storage.from(PHOTOS).getPublicUrl(path).data.publicUrl}?v=${Date.now()}`;
 }
 
 /** Saves an own recipe (kilde 'egen') with its lines; new ingredients are added, known ones kept. */
@@ -141,7 +157,7 @@ export async function saveOwnRecipe(recipe, nye) {
   }
   const { error: e1 } = await sb.from('opskrift').upsert({
     id: recipe.id, titel: recipe.titel, kilde: 'egen', kilde_url: recipe.kilde_url, portioner: recipe.portioner,
-    tid_min: recipe.tid_min, tags: [],
+    tid_min: recipe.tid_min, tags: [], billede_url: recipe.billede_url ?? null, fremgangsmaade: recipe.fremgangsmaade ?? null,
   });
   if (e1) throw new Error(e1.message);
   const { error: e2 } = await sb.from('opskrift_ingrediens').delete().eq('opskrift_id', recipe.id);
