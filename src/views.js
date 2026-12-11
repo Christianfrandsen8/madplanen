@@ -1,6 +1,6 @@
 // HTML for each screen. Every tap target carries data-action (and data-* arguments) for main.js.
 import {
-  DAGE_KORT, dayLabel, weekLabel, recipeOf, recipeCost, shoppingList, formatAmount, formatPart, formatBuy,
+  DAGE_KORT, dayLabel, weekLabel, recipeOf, recipeCost, dayListCost, shoppingList, formatAmount, formatPart, formatBuy,
   isOnList, toBase, kr, fraction,
 } from './plan.js';
 
@@ -47,11 +47,13 @@ export function ugeView(ctx) {
   const days = week.dage.map((day, i) => {
     const r = recipeOf(day, data);
     const a = `data-day="${i}"`;
+    const extras = extrasBlock(day, i, data);
     if (!r) {
       return `<article class="card day">
         <div class="day-head"><span class="eyebrow">${dayLabel(monday, i)}</span></div>
         <button type="button" class="day-title" data-action="open-day" ${a}>
           <span class="serif">Ingen ret</span><small>Rester eller fri aften · tryk for at vælge</small></button>
+        ${extras}
       </article>`;
     }
     const cost = recipeCost(r, day.personer, data);
@@ -67,6 +69,7 @@ export function ugeView(ctx) {
         <span class="grow"></span>
         <button type="button" class="round" data-action="open-day" ${a} aria-label="Byt ret">${icon('swap')}</button>
       </div>
+      ${extras}
     </article>`;
   }).join('');
   return `
@@ -87,6 +90,22 @@ export function ugeView(ctx) {
     </section>
     <div class="stack">${days}</div>
     <button type="button" class="btn-primary" data-action="suggest">${anyEmpty ? 'Foreslå retter til de tomme dage' : 'Foreslå en ny uge inden for budget'}</button>`;
+}
+
+// The extra dishes of a day (a grød next to the dinner): title, persons, cost, remove.
+function extrasBlock(day, i, data) {
+  const rows = (day.ekstra ?? []).map((e, n) => {
+    const r = recipeOf(e, data);
+    if (!r) return '';
+    const a = `data-day="${i}" data-n="${n}"`;
+    return `<div class="extra-dish">
+      <span class="grow"><span class="eyebrow">Ekstra</span><strong>${esc(r.titel)}</strong></span>
+      ${stepper('extra-persons', `${e.personer}`, 'personer', a)}
+      <span class="num strong">${kr(recipeCost(r, e.personer, data))}</span>
+      <button type="button" class="round small" data-action="remove-dish" ${a} aria-label="Fjern ${esc(r.titel)}">${icon('x', 14)}</button>
+    </div>`;
+  }).join('');
+  return rows ? `<div class="extras">${rows}</div>` : '';
 }
 
 // The line in the recipe's own unit (2 tsk, ½ dåse); weights and volumes in g, kg, dl or l.
@@ -214,13 +233,18 @@ export function indkoebView(ctx) {
 const SHOWN = 40;
 
 // The day picker under a recipe: every day of the week shown on Uge, its dish named when taken.
-function dayPicker(r, week, monday, data) {
+function dayPicker(r, week, monday, data, mode) {
+  const extra = mode === 'ekstra';
   const days = week.dage.map((d, i) => {
     const cur = recipeOf(d, data);
-    return `<button type="button" class="daypick${cur ? ' taken' : ''}" data-action="add" data-recipe="${esc(r.id)}" data-day="${i}">
-      <strong>${dayLabel(monday, i)}</strong><small>${cur ? esc(cur.titel) : 'Ledig'}</small></button>`;
+    const has = (d.ekstra ?? []).some((e) => e.opskrift === r.id);
+    const note = extra ? (has ? '✓ Ekstra' : cur ? `+ ${esc(cur.titel)}` : 'Ledig') : (cur ? esc(cur.titel) : 'Ledig');
+    return `<button type="button" class="daypick${!extra && cur ? ' taken' : ''}${has ? ' taken' : ''}" data-action="add" data-mode="${extra ? 'ekstra' : 'aftensmad'}" data-recipe="${esc(r.id)}" data-day="${i}">
+      <strong>${dayLabel(monday, i)}</strong><small>${note}</small></button>`;
   }).join('');
+  const seg = (m, label) => `<button type="button" class="seg${mode === m ? ' on' : ''}" data-action="pick-mode" data-mode="${m}" aria-pressed="${mode === m}">${label}</button>`;
   return `<div class="picker">
+    <div class="segs">${seg('ekstra', 'Som ekstra')}${seg('aftensmad', 'Som aftensmad')}</div>
     <div class="picker-head">
       <button type="button" class="round small" data-action="week" data-delta="-1" aria-label="Forrige uge">${icon('left', 14)}</button>
       <span class="eyebrow">${weekLabel(monday)}</span>
@@ -237,7 +261,8 @@ export function opskrifterView(ctx) {
   for (const r of data.opskrifter) for (const t of r.tags) count.set(t, (count.get(t) ?? 0) + 1);
   const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([t]) => t);
   const tags = ['Alle', ...new Set([...(count.has('Egen') ? ['Egen'] : []), ...top, ...(tag !== 'Alle' ? [tag] : [])])];
-  const dayOf = new Map(week.dage.map((d, i) => [d.opskrift, i]));
+  const dayOf = new Map();
+  week.dage.forEach((d, i) => { for (const x of [d, ...(d.ekstra ?? [])]) if (x.opskrift && !dayOf.has(x.opskrift)) dayOf.set(x.opskrift, i); });
   const q = (query || '').trim().toLowerCase();
   const hits = data.opskrifter
     .filter((r) => (tag === 'Alle' || r.tags.includes(tag)) && (!q || r.titel.toLowerCase().includes(q)))
@@ -249,7 +274,7 @@ export function opskrifterView(ctx) {
     return `<article class="card recipe${open ? ' open' : ''}">
       <div class="recipe-row"><div class="grow"><span class="serif">${esc(r.titel)}</span>
       <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.slice(0, 2).join(', '))} · ${kr(recipeCost(r, 1, data))}/pers.</small></div>${btn}</div>
-      ${open ? dayPicker(r, week, monday, data) : ''}
+      ${open ? dayPicker(r, week, monday, data, ui.pickMode ?? (r.maaltid && r.maaltid !== 'aftensmad' ? 'ekstra' : 'aftensmad')) : ''}
     </article>`;
   }).join('');
   return `
@@ -285,10 +310,7 @@ export function nyOpskriftView(ctx) {
 export function budgetView(ctx) {
   const { state, week, monday, data } = ctx;
   const b = budgetSummary(week, state, data);
-  const costs = week.dage.map((d) => {
-    const r = recipeOf(d, data);
-    return r && d.indkoeb ? recipeCost(r, d.personer, data) : 0;
-  });
+  const costs = week.dage.map((d) => dayListCost(d, data));
   const max = Math.max(...costs, 1);
   return `
     <header class="screen-head"><div><h1>Budget</h1><p class="sub">Aftensmad · ${weekLabel(monday).split(' · ')[0]}</p></div></header>

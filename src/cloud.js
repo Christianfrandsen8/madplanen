@@ -123,7 +123,7 @@ export async function loadRecipes() {
     all(() => sb.from('enhed').select('kode, navn, type, faktor')),
     all(() => sb.from('ingrediens').select('id, navn, flertal, kategori_id, basisenhed, g_pr_stk, g_pr_ml, synonymer, basisvare').order('id')),
     all(() => sb.from('opskrift')
-      .select('id, titel, kilde, kilde_url, portioner, tid_min, kategorier, tags, opskrift_ingrediens(ingrediens_id, maengde, enhed, tekst, note, valgfri, sortering)')
+      .select('id, titel, kilde, kilde_url, portioner, tid_min, maaltid, kategorier, tags, opskrift_ingrediens(ingrediens_id, maengde, enhed, tekst, note, valgfri, sortering)')
       .order('titel'), 500),
   ]);
   return { kategorier, enheder, ingredienser, opskrifter: opskrifter.map(recipeFromRow) };

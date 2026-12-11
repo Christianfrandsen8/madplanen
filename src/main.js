@@ -88,18 +88,39 @@ const ACTIONS = {
   },
   'clear-day': (el) => {
     const w = week();
-    w.dage[el.dataset.day] = emptyDay(w.dage[el.dataset.day].personer);
+    const old = w.dage[el.dataset.day];
+    w.dage[el.dataset.day] = { ...emptyDay(old.personer), ekstra: old.ekstra ?? [] };
     ui.screen = 'uge';
     commit({ keepScroll: false });
   },
   add: (el) => {
     const d = week().dage[el.dataset.day];
+    if (el.dataset.mode === 'ekstra') {
+      // An extra dish next to the dinner (e.g. a grød); tapping a day that has it takes it off.
+      d.ekstra ??= [];
+      const n = d.ekstra.findIndex((e) => e.opskrift === el.dataset.recipe);
+      if (n >= 0) d.ekstra.splice(n, 1);
+      else d.ekstra.push({ opskrift: el.dataset.recipe, personer: d.personer, udeladt: {} });
+      commit();
+      return;
+    }
     Object.assign(d, { opskrift: el.dataset.recipe, indkoeb: true, udeladt: {} });
     ui.pickFor = null;
     commit();
   },
+  'pick-mode': (el) => { ui.pickMode = el.dataset.mode; render({ keepScroll: true }); },
+  'extra-persons': (el) => {
+    const e = week().dage[el.dataset.day].ekstra[el.dataset.n];
+    e.personer = clamp(e.personer + Number(el.dataset.delta), 1, 20);
+    commit();
+  },
+  'remove-dish': (el) => { week().dage[el.dataset.day].ekstra.splice(Number(el.dataset.n), 1); commit(); },
   // Opens the day picker under a recipe on the Opskrifter tab (any day of the week shown).
-  'choose-day': (el) => { ui.pickFor = ui.pickFor === el.dataset.recipe ? null : el.dataset.recipe; render({ keepScroll: true }); },
+  'choose-day': (el) => {
+    ui.pickFor = ui.pickFor === el.dataset.recipe ? null : el.dataset.recipe;
+    ui.pickMode = null;
+    render({ keepScroll: true });
+  },
   'new-recipe': () => { ui.fejl = ''; ui.screen = 'ny'; render(); },
   suggest: () => {
     const w = week();

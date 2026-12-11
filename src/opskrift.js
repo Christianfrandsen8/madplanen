@@ -180,7 +180,7 @@ export function recipeFromRow(row) {
   const egen = row.kilde === 'egen';
   return {
     id: row.id, titel: row.titel, portioner: Number(row.portioner) || 4, tid_min: row.tid_min ?? null,
-    tags: egen && !tags.length ? ['Egen'] : tags, kilde: row.kilde, kilde_url: row.kilde_url ?? null, egen,
+    tags: egen ? [...new Set(['Egen', ...tags])] : tags, maaltid: row.maaltid ?? 'aftensmad', kilde: row.kilde, kilde_url: row.kilde_url ?? null, egen,
     // Only dinners are suggested for the week; any recipe can still be put on a day by hand.
     forslag: !egen && kategorier.some((k) => /^(aftensmad|nem hverdagsmad|familiefavoritter|vegetar aftensmad)$/i.test(k)),
     ingredienser: (row.opskrift_ingrediens ?? [])

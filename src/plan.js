@@ -58,6 +58,15 @@ export function recipeOf(day, data) {
 }
 
 /**
+ * The dishes of a day: the dinner, then the extra dishes put on the day (day.ekstra, e.g. a grød),
+ * each with its own persons. Extras are always on the list.
+ */
+export function dishesOf(day) {
+  const extras = (day?.ekstra ?? []).map((e) => ({ opskrift: e.opskrift, personer: e.personer, indkoeb: true, udeladt: e.udeladt ?? {} }));
+  return [day, ...extras];
+}
+
+/**
  * The week's shopping list: each ingredient's amount summed over the days whose dish is on the
  * list, grouped by aisle in walking order. Each item keeps its parts per day, so
  * 1,5 + 2,5 agurk shows as 4 stk (Man 1½ + Ons 2½).
@@ -66,7 +75,7 @@ export function shoppingList(days, data, extras = []) {
   const items = new Map();
   const atHome = new Map();
   const unconverted = [];
-  days.forEach((day, d) => {
+  days.forEach((whole, d) => dishesOf(whole).forEach((day) => {
     const recipe = recipeOf(day, data);
     if (!recipe || !day.indkoeb) return;
     for (const line of recipe.ingredienser) {
@@ -78,10 +87,13 @@ export function shoppingList(days, data, extras = []) {
       if (q == null) { unconverted.push({ tekst: `${line.maengde ?? ''} ${line.enhed ?? ''} ${ing.navn}`.trim(), dag: d }); continue; }
       const item = items.get(ing.id) ?? { ing, maengde: 0, dele: [] };
       item.maengde += q;
-      item.dele.push({ dag: d, maengde: q });
+      // A day's dinner and its extras make one part ("Man 2½").
+      const last = item.dele.at(-1);
+      if (last?.dag === d) last.maengde += q;
+      else item.dele.push({ dag: d, maengde: q });
       items.set(ing.id, item);
     }
-  });
+  }));
   const groups = [...data.kategorier]
     .sort((a, b) => a.sortering - b.sortering)
     .map((k) => {
@@ -272,4 +284,12 @@ export function suggestWeek(days, data, { budget, maksTid = 45, random = Math.ra
 export function dayCost(day, data) {
   const r = recipeOf(day, data);
   return r ? recipeCost(r, day.personer, data) : 0;
+}
+
+/** The day's cost on the list: the dinner when its Indkøbsliste is on, plus every extra dish. */
+export function dayListCost(day, data) {
+  return dishesOf(day).reduce((s, d) => {
+    const r = recipeOf(d, data);
+    return r && d.indkoeb ? s + recipeCost(r, d.personer, data) : s;
+  }, 0);
 }
