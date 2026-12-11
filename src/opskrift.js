@@ -146,7 +146,7 @@ const BASE_OF_TYPE = { vaegt: 'g', volumen: 'ml', antal: 'stk' };
  * Names not found among `data.ingredienser` become new ingredients ('Ikke placeret', counted in
  * the unit they are written in). Returns { recipe, nye }.
  */
-export function ownRecipe({ id, titel, portioner, tid_min, kilde_url, linjer }, data) {
+export function ownRecipe({ id, titel, portioner, tid_min, kilde_url, linjer, fremgangsmaade, billede_url }, data) {
   const nye = {};
   const known = () => ({ ...data.ingredienser, ...nye });
   const ingredienser = String(linjer).split(/\n/).map((l) => l.trim()).filter(Boolean).map((l, n) => {
@@ -167,6 +167,7 @@ export function ownRecipe({ id, titel, portioner, tid_min, kilde_url, linjer }, 
   const recipe = {
     id, titel: String(titel).trim(), portioner: Number(portioner) || 4, tid_min: Number(tid_min) || null,
     tags: ['Egen'], kilde: 'egen', kilde_url: kilde_url || null, egen: true, forslag: false, ingredienser,
+    billede_url: billede_url || null, fremgangsmaade: String(fremgangsmaade ?? '').trim() || null,
   };
   return { recipe, nye };
 }
@@ -181,6 +182,8 @@ export function recipeFromRow(row) {
   return {
     id: row.id, titel: row.titel, portioner: Number(row.portioner) || 4, tid_min: row.tid_min ?? null,
     tags: egen && !tags.length ? ['Egen'] : tags, kilde: row.kilde, kilde_url: row.kilde_url ?? null, egen,
+    // Other sites' photos are a link to their file, never a copy; the method stays on their page.
+    billede_url: row.billede_url ?? null, fremgangsmaade: egen ? row.fremgangsmaade ?? null : null,
     // Only dinners are suggested for the week; any recipe can still be put on a day by hand.
     forslag: !egen && kategorier.some((k) => /^(aftensmad|nem hverdagsmad|familiefavoritter|vegetar aftensmad)$/i.test(k)),
     ingredienser: (row.opskrift_ingrediens ?? [])
@@ -195,7 +198,7 @@ export function recipeFromRow(row) {
 /**
  * One data object: the example data, then what Supabase holds (db, may be null) and the recipes
  * typed on this phone (own, may be empty). An example ingredient keeps its example price; a
- * recipe saved in Supabase replaces the local copy with the same id.
+ * local own recipe (only kept until Supabase has it) replaces the Supabase copy with the same id.
  */
 export function mergeData(base, db, own = {}) {
   const ingredienser = { ...base.ingredienser };
@@ -213,7 +216,31 @@ export function mergeData(base, db, own = {}) {
   for (const e of db?.enheder ?? []) enheder[e.kode] ??= { navn: e.navn, type: e.type, faktor: Number(e.faktor) };
   const kategorier = db?.kategorier?.length ? db.kategorier : base.kategorier;
   const byId = new Map(base.opskrifter.map((r) => [r.id, { ...r, forslag: true }]));
-  for (const r of own.opskrifter ?? []) byId.set(r.id, r);
   for (const r of db?.opskrifter ?? []) byId.set(r.id, r);
+  // A recipe typed or changed on this phone and not yet saved in Supabase wins over the old copy.
+  for (const r of own.opskrifter ?? []) byId.set(r.id, r);
   return { ...base, kategorier, enheder, ingredienser, opskrifter: [...byId.values()] };
+}
+
+const SITE_NAMES = { 'valdemarsro.dk': 'Valdemarsro' };
+
+/** Where a recipe comes from, for the photo credit and the method link: { navn, url } or null. */
+export function sourceOf(r) {
+  if (!r?.kilde_url) return null;
+  try {
+    const host = new URL(r.kilde_url).hostname.replace(/^www\./, '');
+    return { navn: SITE_NAMES[host] ?? host, host, url: r.kilde_url };
+  } catch {
+    return null;
+  }
+}
+
+/** The method as steps: one per line (or paragraph), leading "1." / "-" dropped. */
+export function methodSteps(text) {
+  return String(text ?? '').split(/\n+/).map((l) => l.trim().replace(/^(\d+[.)]|[-•*])\s*/, '')).filter(Boolean);
+}
+
+/** The lines of a recipe as typed in the form (for Ret opskrift). */
+export function linesText(r) {
+  return (r?.ingredienser ?? []).map((l) => l.tekst ?? '').filter(Boolean).join('\n');
 }

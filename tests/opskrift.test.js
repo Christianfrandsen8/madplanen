@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { KATEGORIER, ENHEDER, INGREDIENSER, OPSKRIFTER } from '../src/eksempel.js';
-import { parseLine, normalize, matchIngredient, ownRecipe, recipeFromRow, mergeData, slug } from '../src/opskrift.js';
+import { parseLine, normalize, matchIngredient, ownRecipe, recipeFromRow, mergeData, slug, sourceOf, methodSteps, linesText } from '../src/opskrift.js';
 import { shoppingList, recipeCost, suggestWeek } from '../src/plan.js';
 
 const base = { kategorier: KATEGORIER, enheder: ENHEDER, ingredienser: INGREDIENSER, opskrifter: OPSKRIFTER };
@@ -80,4 +80,34 @@ test('Supabase rows merge with the example data; example prices stay', () => {
   assert.equal(data.enheder.g.navn, 'g');
   assert.equal(data.opskrifter.length, OPSKRIFTER.length + 2);
   assert.equal(data.opskrifter.find((o) => o.id === 'u2').forslag, false);
+});
+
+test('photos: a link to the site image with its credit; the method only for own recipes', () => {
+  const row = {
+    id: 'v1', titel: 'Æblekage', kilde: 'valdemarsro', kilde_url: 'https://www.valdemarsro.dk/aeblekage/', portioner: 4,
+    billede_url: 'https://www.valdemarsro.dk/wp-content/2012/10/aeblekage-1.jpg', fremgangsmaade: 'kopieret tekst',
+  };
+  const r = recipeFromRow(row);
+  assert.equal(r.billede_url, row.billede_url);
+  assert.equal(r.fremgangsmaade, null);
+  assert.deepEqual(sourceOf(r), { navn: 'Valdemarsro', host: 'valdemarsro.dk', url: row.kilde_url });
+  assert.equal(sourceOf({ kilde_url: null }), null);
+  const own = recipeFromRow({ ...row, id: 'e1', kilde: 'egen', kilde_url: null, fremgangsmaade: '1. Skræl æblerne\n\n2) Kog dem' });
+  assert.equal(own.fremgangsmaade, '1. Skræl æblerne\n\n2) Kog dem');
+  assert.deepEqual(methodSteps(own.fremgangsmaade), ['Skræl æblerne', 'Kog dem']);
+  assert.deepEqual(methodSteps(null), []);
+});
+
+test('an own recipe keeps its photo and method, and a local edit wins over the Supabase copy', () => {
+  const { recipe } = ownRecipe({
+    id: 'e2', titel: 'Grød', portioner: 2, linjer: '- 200 g broccoli\n1 avocado',
+    fremgangsmaade: '  Blend det hele  ', billede_url: 'data:image/jpeg;base64,xx',
+  }, base);
+  assert.equal(recipe.fremgangsmaade, 'Blend det hele');
+  assert.equal(recipe.billede_url, 'data:image/jpeg;base64,xx');
+  assert.equal(linesText(recipe), '200 g broccoli\n1 avocado');
+  const old = { ...recipe, titel: 'Gammel' };
+  const data = mergeData(base, { opskrifter: [old] }, { opskrifter: [recipe] });
+  assert.equal(data.opskrifter.find((o) => o.id === 'e2').titel, 'Grød');
+  assert.equal(ownRecipe({ id: 'e3', titel: 'x', linjer: '1 æble', fremgangsmaade: ' ' }, base).recipe.fremgangsmaade, null);
 });

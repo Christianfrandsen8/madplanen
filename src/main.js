@@ -3,7 +3,7 @@ import { KATEGORIER, ENHEDER, INGREDIENSER, OPSKRIFTER } from './eksempel.js';
 import { mondayOf, addDays, suggestWeek } from './plan.js';
 import { load, save, weekOf, emptyDay } from './store.js';
 import { mergeData, ownRecipe } from './opskrift.js';
-import { ugeView, retView, indkoebView, opskrifterView, nyOpskriftView, budgetView } from './views.js';
+import { ugeView, retView, indkoebView, opskrifterView, opskriftView, nyOpskriftView, budgetView } from './views.js';
 
 const PRICES_KEY = 'madplanen-priser';
 const RECIPES_KEY = 'madplanen-opskrifter';
@@ -20,15 +20,17 @@ const data = {
 const cloud = { user: null, status: null, fejl: '', opskrifter: null };
 const state = load();
 state.egne ??= { opskrifter: [], ingredienser: {} };
-const ui = { screen: 'uge', monday: mondayOf(new Date()), sel: 0, query: '', tag: 'Alle', pickFor: null, fejl: '' };
+// recipe: the one open on the Opskrift screen; edit: the own recipe in the form (null = new);
+// foto: the photo picked in the form (a data URL, null = removed, undefined = unchanged).
+const ui = { screen: 'uge', monday: mondayOf(new Date()), sel: 0, query: '', tag: 'Alle', pickFor: null, fejl: '', recipe: null, edit: null, foto: undefined };
 
 function rebuild() {
   Object.assign(data, mergeData(BASE, db, state.egne));
 }
 rebuild();
 
-const VIEWS = { uge: ugeView, ret: retView, indkoeb: indkoebView, opskrifter: opskrifterView, ny: nyOpskriftView, budget: budgetView };
-const TAB_OF = { ret: 'uge', ny: 'opskrifter' };
+const VIEWS = { uge: ugeView, ret: retView, indkoeb: indkoebView, opskrifter: opskrifterView, opskrift: opskriftView, ny: nyOpskriftView, budget: budgetView };
+const TAB_OF = { ret: 'uge', ny: 'opskrifter', opskrift: 'opskrifter' };
 const main = document.getElementById('main');
 
 function week() {
@@ -100,7 +102,14 @@ const ACTIONS = {
   },
   // Opens the day picker under a recipe on the Opskrifter tab (any day of the week shown).
   'choose-day': (el) => { ui.pickFor = ui.pickFor === el.dataset.recipe ? null : el.dataset.recipe; render({ keepScroll: true }); },
-  'new-recipe': () => { ui.fejl = ''; ui.screen = 'ny'; render(); },
+  'new-recipe': () => { Object.assign(ui, { fejl: '', edit: null, foto: undefined, screen: 'ny' }); render(); },
+  'open-recipe': (el) => { Object.assign(ui, { recipe: el.dataset.recipe, pickFor: null, screen: 'opskrift' }); render(); },
+  'edit-recipe': (el) => {
+    Object.assign(ui, { fejl: '', edit: el.dataset.recipe, recipe: el.dataset.recipe, foto: undefined, screen: 'ny' });
+    render();
+  },
+  // In place, so what is typed in the form stays.
+  'remove-photo': (el) => { ui.foto = null; showPhoto(null); el.remove(); },
   suggest: () => {
     const w = week();
     const anyEmpty = w.dage.some((d) => !d.opskrift);
@@ -152,16 +161,21 @@ async function refreshRecipes() {
   try {
     const c = await import('./cloud.js');
     // Own recipes typed on this phone go to Supabase first (again, if an earlier save failed).
+    const saved = new Set();
     for (const r of state.egne.opskrifter) {
       const nye = Object.fromEntries(r.ingredienser
         .filter((l) => state.egne.ingredienser[l.ingrediens_id])
         .map((l) => [l.ingrediens_id, state.egne.ingredienser[l.ingrediens_id]]));
-      await c.saveOwnRecipe(r, nye).catch(() => {});
+      try {
+        // A photo picked offline is still a data URL on the phone: upload it first.
+        if (r.billede_url?.startsWith('data:')) r.billede_url = await c.uploadPhoto(r.id, r.billede_url);
+        await c.saveOwnRecipe(r, nye);
+        saved.add(r.id);
+      } catch { /* kept on the phone, tried again next time */ }
     }
     db = await c.loadRecipes();
     cloud.opskrifter = db.opskrifter.length;
     // Own recipes now in Supabase need no local copy.
-    const saved = new Set(db.opskrifter.map((r) => r.id));
     state.egne.opskrifter = state.egne.opskrifter.filter((r) => !saved.has(r.id));
     save(state);
     try { localStorage.setItem(RECIPES_KEY, JSON.stringify(db)); } catch { /* too big to keep offline */ }
@@ -175,23 +189,68 @@ async function refreshRecipes() {
 
 async function saveRecipe(form) {
   const f = form.elements;
-  const id = crypto.randomUUID();
+  const before = ui.edit ? data.opskrifter.find((o) => o.id === ui.edit && o.egen) : null;
+  const id = before?.id ?? crypto.randomUUID();
   const { recipe, nye } = ownRecipe({
     id, titel: f.titel.value, portioner: f.portioner.value, tid_min: f.tid.value, kilde_url: f.link.value.trim(), linjer: f.linjer.value,
+    fremgangsmaade: f.fremgangsmaade.value, billede_url: ui.foto === undefined ? before?.billede_url : ui.foto,
   }, data);
   if (!recipe.titel || !recipe.ingredienser.length) {
-    ui.fejl = 'Skriv en titel og mindst én ingrediens.';
-    render({ keepScroll: true });
+    formError('Skriv en titel og mindst én ingrediens.');
     return;
   }
-  // Kept on the phone first, so nothing is lost offline; Supabase too when signed in.
+  // Kept on the phone first, so nothing is lost offline; Supabase too when signed in
+  // (refreshRecipes uploads the photo and saves the recipe).
+  state.egne.opskrifter = state.egne.opskrifter.filter((r) => r.id !== id);
   state.egne.opskrifter.push(recipe);
   Object.assign(state.egne.ingredienser, nye);
-  save(state);
+  try { save(state); } catch {
+    state.egne.opskrifter = state.egne.opskrifter.filter((r) => r.id !== id);
+    formError('Der er ikke plads til fotoet på telefonen. Log ind, så gemmes det i Supabase.');
+    return;
+  }
   rebuild();
-  refreshRecipes();
-  Object.assign(ui, { screen: 'opskrifter', query: recipe.titel, tag: 'Alle', pickFor: recipe.id, fejl: '' });
+  Object.assign(ui, { screen: 'opskrift', recipe: id, edit: null, foto: undefined, query: '', tag: 'Alle', pickFor: null, fejl: '' });
   render();
+  refreshRecipes();
+}
+
+// A picked photo made small on the phone: at most 1200 px on the long side, JPEG.
+const PHOTO_MAX = 1200;
+
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, PHOTO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// In place, so what is typed in the form stays.
+function formError(msg) {
+  const p = main.querySelector('#formError');
+  if (!p) return;
+  p.textContent = msg;
+  p.hidden = false;
+  p.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function showPhoto(src) {
+  const img = main.querySelector('#photoPreview');
+  if (!img) return;
+  img.hidden = !src;
+  img.src = src ?? '';
+  img.closest('.photo-pick').classList.toggle('has', !!src);
+  img.closest('.photo-pick').querySelector('.photo-label span').textContent = src ? 'Skift foto' : 'Tilføj foto';
 }
 
 async function startCloud() {
@@ -248,7 +307,18 @@ document.addEventListener('input', (e) => {
   }
 });
 
-document.addEventListener('change', (e) => {
+document.addEventListener('change', async (e) => {
+  if (e.target.dataset?.input === 'photo') {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      ui.foto = await shrinkPhoto(file);
+      showPhoto(ui.foto);
+    } catch {
+      formError('Fotoet kunne ikke læses.');
+    }
+    return;
+  }
   if (e.target.dataset?.input !== 'budget') return;
   const v = Number(String(e.target.value).replace(/\D/g, ''));
   if (Number.isFinite(v)) state.budget = v;

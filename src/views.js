@@ -3,6 +3,7 @@ import {
   DAGE_KORT, dayLabel, weekLabel, recipeOf, recipeCost, shoppingList, formatAmount, formatPart, formatBuy,
   isOnList, toBase, kr, fraction,
 } from './plan.js';
+import { sourceOf, methodSteps, linesText } from './opskrift.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -15,6 +16,8 @@ const ICON = {
   out: '<path d="M7 17L17 7M9 7h8v8"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
 };
 const icon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
 
@@ -29,6 +32,39 @@ function stepper(action, value, label, args = '') {
 function listChip(on, args) {
   return `<button type="button" class="chip-toggle${on ? ' on' : ''}" data-action="toggle-list" ${args} aria-pressed="${on}">
     ${icon(on ? 'check' : 'plus', 16)}Indkøbsliste</button>`;
+}
+
+// The recipe's photo: an own one from our bucket, or a link to the site's image with its credit.
+// A photo that does not load is hidden (onerror), so a dead link leaves no broken frame.
+function recipeHero(r) {
+  if (!r.billede_url) return '';
+  const src = sourceOf(r);
+  const credit = !r.egen && src
+    ? `<figcaption><a href="${esc(src.url)}" target="_blank" rel="noopener">Foto: ${esc(src.navn)}</a></figcaption>` : '';
+  return `<figure class="hero"><img src="${esc(r.billede_url)}" alt="" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()">${credit}</figure>`;
+}
+
+function thumb(r) {
+  return r.billede_url
+    ? `<img class="thumb" src="${esc(r.billede_url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">`
+    : '';
+}
+
+// Own recipes show their own steps; other sites' recipes link to the page with theirs.
+function methodBlock(r) {
+  const steps = methodSteps(r.fremgangsmaade);
+  const src = sourceOf(r);
+  const own = steps.length ? `<section class="card method">
+      <div class="card-head"><h2>Fremgangsmåde</h2></div>
+      <ol>${steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+    </section>` : '';
+  const link = src ? `<a class="link-card${steps.length ? '' : ' strong-link'}" href="${esc(src.url)}" target="_blank" rel="noopener">
+      <span>Se fremgangsmåde<small>${esc(src.host)}</small></span>${icon('out')}</a>` : '';
+  if (!own && !link && r.egen) {
+    return `<button type="button" class="link-card" data-action="edit-recipe" data-recipe="${esc(r.id)}">
+      <span>Tilføj fremgangsmåde</span>${icon('edit')}</button>`;
+  }
+  return own + link;
 }
 
 export function budgetSummary(week, state, data) {
@@ -137,6 +173,7 @@ export function retView(ctx) {
     </div>`;
   }).join('');
   return `${back}
+    ${recipeHero(r)}
     <p class="eyebrow">${dayLabel(monday, sel)}</p>
     <h1 class="title">${esc(r.titel)}</h1>
     <div class="tags">
@@ -152,7 +189,8 @@ export function retView(ctx) {
       <div class="card-head"><h2>Ingredienser</h2><span class="eyebrow">På liste</span></div>
       ${ings}
     </section>
-    ${r.kilde_url ? `<a class="link-card" href="${esc(r.kilde_url)}" target="_blank" rel="noopener">Fremgangsmåde på ${esc(new URL(r.kilde_url).hostname.replace(/^www\./, ''))}${icon('out')}</a>` : ''}
+    ${methodBlock(r)}
+    ${r.egen ? `<button type="button" class="btn-ghost" data-action="edit-recipe" data-recipe="${esc(r.id)}">Ret opskrift</button>` : ''}
     <button type="button" class="btn-ghost" data-action="clear-day" ${a}>Ingen ret denne dag</button>
     <h2 class="section">Byt med</h2>
     <div class="stack tight">${swaps}</div>`;
@@ -247,8 +285,8 @@ export function opskrifterView(ctx) {
     const inWeek = dayOf.has(r.id);
     const btn = `<button type="button" class="pill-btn${open ? ' on' : ''}" data-action="choose-day" data-recipe="${esc(r.id)}" aria-expanded="${open}">${inWeek ? `${icon('check', 14)} ${DAGE_KORT[dayOf.get(r.id)]}` : '+ Dag'}</button>`;
     return `<article class="card recipe${open ? ' open' : ''}">
-      <div class="recipe-row"><div class="grow"><span class="serif">${esc(r.titel)}</span>
-      <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.slice(0, 2).join(', '))} · ${kr(recipeCost(r, 1, data))}/pers.</small></div>${btn}</div>
+      <div class="recipe-row"><button type="button" class="recipe-open" data-action="open-recipe" data-recipe="${esc(r.id)}">${thumb(r)}<span class="grow"><span class="serif">${esc(r.titel)}</span>
+      <small>${r.tid_min ? `${r.tid_min} min · ` : ''}${esc(r.tags.slice(0, 2).join(', '))} · ${kr(recipeCost(r, 1, data))}/pers.</small></span></button>${btn}</div>
       ${open ? dayPicker(r, week, monday, data) : ''}
     </article>`;
   }).join('');
@@ -262,21 +300,66 @@ export function opskrifterView(ctx) {
     ${hits.length > SHOWN ? `<p class="empty">${SHOWN} af ${hits.length} · søg for at finde flere</p>` : ''}`;
 }
 
-export function nyOpskriftView(ctx) {
-  const { ui, cloud } = ctx;
+// One recipe from the Opskrifter tab: photo, ingredients for the standard persons, method, + Dag.
+export function opskriftView(ctx) {
+  const { state, week, monday, data, ui } = ctx;
   const back = `<button type="button" class="back" data-action="go" data-screen="opskrifter">${icon('left')}Opskrifter</button>`;
+  const r = data.opskrifter.find((o) => o.id === ui.recipe);
+  if (!r) return `${back}<p class="empty">Opskriften findes ikke længere.</p>`;
+  const personer = state.standardPersoner;
+  const cost = recipeCost(r, personer, data);
+  const dayOf = week.dage.findIndex((d) => d.opskrift === r.id);
+  const ings = r.ingredienser.map((line) => {
+    const ing = data.ingredienser[line.ingrediens_id];
+    if (!ing || line.maengde == null) return `<div class="ing"><span class="amt num"></span><span class="grow">${esc(ing?.navn ?? line.tekst ?? '')}</span></div>`;
+    const q = toBase(line, r, personer, ing, data.enheder);
+    return `<div class="ing"><span class="amt num">${lineAmount(line, r, personer, ing, q, data)}</span><span class="grow">${esc(ing.navn)}</span></div>`;
+  }).join('');
   return `${back}
-    <h1>Ny opskrift</h1>
+    ${recipeHero(r)}
+    <h1 class="title">${esc(r.titel)}</h1>
+    <div class="tags">
+      ${r.tid_min ? `<span>${r.tid_min} min</span>` : ''}${r.tags.slice(0, 4).map((t) => `<span>${esc(t)}</span>`).join('')}
+      <span class="good">${kr(cost / personer)} pr. person</span>
+    </div>
+    <section class="card list-card">
+      <div class="card-head"><h2>Ingredienser</h2><span class="eyebrow">${personer} pers.</span></div>
+      ${ings}
+    </section>
+    ${methodBlock(r)}
+    <section class="card">
+      <div class="card-head"><h2>Sæt på en dag</h2>${dayOf >= 0 ? `<span class="pill good">${icon('check', 12)} ${DAGE_KORT[dayOf]}</span>` : ''}</div>
+      ${dayPicker(r, week, monday, data)}
+    </section>
+    ${r.egen ? `<button type="button" class="btn-ghost" data-action="edit-recipe" data-recipe="${esc(r.id)}">Ret opskrift</button>` : ''}`;
+}
+
+// Ny opskrift, or Ret opskrift for an own recipe (ui.edit = its id).
+export function nyOpskriftView(ctx) {
+  const { ui, cloud, data } = ctx;
+  const r = ui?.edit ? data.opskrifter.find((o) => o.id === ui.edit && o.egen) : null;
+  const back = `<button type="button" class="back" data-action="go" data-screen="${r ? 'opskrift' : 'opskrifter'}">${icon('left')}${r ? 'Opskrift' : 'Opskrifter'}</button>`;
+  const foto = ui?.foto === undefined ? r?.billede_url ?? null : ui.foto;
+  return `${back}
+    <h1>${r ? 'Ret opskrift' : 'Ny opskrift'}</h1>
     <form class="card recipe-form" data-form="recipe">
-      <label><span class="eyebrow">Titel</span><input name="titel" required autocomplete="off" placeholder="Professorens grønne grød"></label>
+      <label class="photo-pick${foto ? ' has' : ''}">
+        <img id="photoPreview" src="${esc(foto ?? '')}" alt=""${foto ? '' : ' hidden'}>
+        <span class="photo-label">${icon('camera')}<span>${foto ? 'Skift foto' : 'Tilføj foto'}</span></span>
+        <input type="file" accept="image/*" data-input="photo" class="sr-only">
+      </label>
+      ${foto ? '<button type="button" class="link-btn" data-action="remove-photo">Fjern foto</button>' : ''}
+      <label><span class="eyebrow">Titel</span><input name="titel" required autocomplete="off" placeholder="Professorens grønne grød" value="${esc(r?.titel ?? '')}"></label>
       <div class="form-row">
-        <label><span class="eyebrow">Portioner</span><input name="portioner" inputmode="decimal" value="4"></label>
-        <label><span class="eyebrow">Tid (min)</span><input name="tid" inputmode="numeric" placeholder="30"></label>
+        <label><span class="eyebrow">Portioner</span><input name="portioner" inputmode="decimal" value="${esc(r?.portioner ?? 4)}"></label>
+        <label><span class="eyebrow">Tid (min)</span><input name="tid" inputmode="numeric" placeholder="30" value="${esc(r?.tid_min ?? '')}"></label>
       </div>
-      <label><span class="eyebrow">Link (valgfrit)</span><input name="link" type="url" autocomplete="off" placeholder="https://"></label>
+      <label><span class="eyebrow">Link (valgfrit)</span><input name="link" type="url" autocomplete="off" placeholder="https://" value="${esc(r?.kilde_url ?? '')}"></label>
       <label><span class="eyebrow">Ingredienser · én pr. linje</span>
-        <textarea name="linjer" rows="10" placeholder="200 g broccoli&#10;100 g spinat&#10;1 avocado&#10;2 spsk hørfrø"></textarea></label>
-      ${ui?.fejl ? `<p class="error">${esc(ui.fejl)}</p>` : ''}
+        <textarea name="linjer" rows="10" placeholder="200 g broccoli&#10;100 g spinat&#10;1 avocado&#10;2 spsk hørfrø">${esc(linesText(r))}</textarea></label>
+      <label><span class="eyebrow">Fremgangsmåde · ét trin pr. linje</span>
+        <textarea name="fremgangsmaade" rows="8" placeholder="Skyl spinat og broccoli.&#10;Blend det hele med vand til en jævn grød.">${esc(r?.fremgangsmaade ?? '')}</textarea></label>
+      <p class="error" id="formError"${ui?.fejl ? '' : ' hidden'}>${esc(ui?.fejl ?? '')}</p>
       <button type="submit" class="btn-primary">Gem opskrift</button>
       <p class="small">${cloud?.user ? 'Gemmes i Supabase' : 'Gemmes på telefonen · i Supabase efter log ind'}</p>
     </form>`;

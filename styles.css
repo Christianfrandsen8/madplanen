@@ -36,6 +36,7 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
 
 .app { display: flex; flex-direction: column; height: 100dvh; max-width: 560px; margin: 0 auto; }
 .main { flex: 1; overflow-y: auto; padding: calc(16px + env(safe-area-inset-top)) 16px 28px; -webkit-overflow-scrolling: touch; }
@@ -228,3 +229,26 @@ h1 + .recipe-form { margin-top: 12px; }
 .login input { height: 46px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); font-size: 16px; }
 .login .btn-primary { margin-top: 4px; }
 .error { margin: 0 0 8px; color: var(--neg); font-size: 13px; }
+
+/* Photos and method */
+.hero { position: relative; margin: 4px 0 14px; border-radius: 22px; overflow: hidden; background: var(--subtle); aspect-ratio: 16 / 10; }
+.hero img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.hero figcaption { position: absolute; right: 8px; bottom: 8px; }
+.hero figcaption a {
+  display: inline-block; padding: 3px 9px; border-radius: 999px; background: rgba(0, 0, 0, 0.55);
+  color: #fff; font-size: 11px; font-weight: 600; text-decoration: none;
+}
+.recipe-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: inherit; font: inherit; }
+.thumb { flex: none; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: var(--subtle); }
+.link-card span small { display: block; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.link-card.strong-link { background: var(--sage-soft); color: var(--sage-ink); }
+button.link-card { width: 100%; border: 0; font: inherit; font-weight: 600; text-align: left; }
+.method ol { margin: 6px 0 2px; padding-left: 22px; }
+.method li { padding: 6px 0; line-height: 1.45; border-top: 1px solid var(--line-soft); }
+.method li:first-child { border-top: 0; }
+.photo-pick { position: relative; display: flex !important; align-items: center; justify-content: center; min-height: 120px; border-radius: 18px; border: 1.5px dashed var(--line-strong); background: var(--field); overflow: hidden; cursor: pointer; }
+.photo-pick.has { border-style: solid; aspect-ratio: 16 / 10; }
+.photo-pick img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.photo-label { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--card); font-weight: 600; color: var(--ink-2); }
+.link-btn { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: 13px; text-decoration: underline; }
+.link-card + .card, .card + .link-card { margin-top: 12px; }
